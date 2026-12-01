@@ -133,6 +133,19 @@ export default function PageDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['kb-pages-tree', workspaceId, spaceId] });
       setEditing(false);
     },
+    // 2026-12-01：保存失败此前完全静默（只表现为"点了保存没反应"）。
+    // 内容超限是最高频的失败原因，单独给出可读提示，其余情况回落到后端消息。
+    onError: (err: any) => {
+      const raw = err?.response?.data?.message;
+      const msg = Array.isArray(raw) ? raw.join('; ') : raw;
+      const oversize =
+        typeof msg === 'string' ? msg.match(/is ([\d.]+)MB.*?(\d+)MB limit/) : null;
+      if (oversize) {
+        showToast(t('contentTooLarge', { actual: oversize[1], limit: oversize[2] }));
+      } else {
+        showToast(msg || t('saveFailed'));
+      }
+    },
   });
 
   // G1 P1-A：页面关联的工作项

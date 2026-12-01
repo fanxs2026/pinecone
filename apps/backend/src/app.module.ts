@@ -18,6 +18,7 @@ import { RealtimeModule } from './modules/realtime/realtime.module';
 import { ActivitiesModule } from './modules/activities/activities.module';
 import { CommentsModule } from './modules/comments/comments.module';
 import { RelationsModule } from './modules/relations/relations.module';
+import { AiModule } from './modules/ai/ai.module';
 import { SupportsModule } from './modules/supports/supports.module';
 import { UploadsModule } from './modules/uploads/uploads.module';
 import { KnowledgeBaseModule } from './modules/knowledge-base/knowledge-base.module';
@@ -54,7 +55,7 @@ import { getEnterpriseModules } from './ee-gate';
     PrismaModule, AuthModule, WorkspacesModule,
     IdeasModule, ReleasesModule, FeaturesModule, StoriesModule,
     WorkflowsModule, TimeTrackingModule, RealtimeModule,
-    ActivitiesModule, CommentsModule, RelationsModule, SupportsModule,
+    ActivitiesModule, CommentsModule, RelationsModule, AiModule, SupportsModule,
     UploadsModule, KnowledgeBaseModule, DashboardModule, TodoItemsModule, RegistrationAdminModule,
     EventsModule, TestCasesModule, MarketplaceModule, ImportsModule, TestAutomationModule, SprintsModule, SearchModule, ReportsModule, DashboardsModule, ShareModule, VotesModule, ScoresModule, ThemesModule, FeedbackPortalModule, NotificationsModule, TelemetryModule, TestPlansModule, AutomationModule, CustomFieldsModule, SavedViewsModule,
     // 企业版模块：社区版（默认）下 getEnterpriseModules() 返回空数组，编译产物不含企业实现

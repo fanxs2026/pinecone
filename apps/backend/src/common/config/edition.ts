@@ -31,7 +31,9 @@ export const ENTERPRISE_FEATURES = [
   'api-token',   // API Token
   'teams',       // 团队管理
   'trash',       // 回收站（加密备份/回收站）
-  'ai',          // AI 增强（摘要/拆解）
+  // 'ai' 已于 2026-12-01 开放到社区版（工作区级 BYO Endpoint），
+  // 不再是企业版专属：模块已进主仓库且未加 @EnterpriseFeature，切勿再加回此列表，
+  // 否则按本清单做过滤的地方会把 AI 功能误判为企业版专属。
   'okr',         // OKR 目标对齐
 ] as const;
 

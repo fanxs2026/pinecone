@@ -1,5 +1,5 @@
 import {
-  Controller, Get, Post,
+  Controller, Get, Post, Delete,
   Body, Param, Query, UseGuards, Req, BadRequestException,
 } from '@nestjs/common';
 import { isUUID } from 'class-validator';
@@ -8,6 +8,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { WorkspaceRoleGuard } from '../../common/guards/workspace-role.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RelationsService } from './relations.service';
+import { CreateRelationDto } from './dto/create-relation.dto';
 
 @ApiTags('Relations')
 @ApiBearerAuth()
@@ -76,6 +77,45 @@ export class RelationsController {
     @Body() body?: { featureId?: string },
   ) {
     return this.relationsService.cloneSupportTo(wsId, id, req.user.id, 'STORY', body);
+  }
+
+  // ============================================================
+  // 手动关联（2026-12-01）
+  // ============================================================
+
+  @Post('relations')
+  @UseGuards(WorkspaceRoleGuard)
+  @Roles('MEMBER')
+  @ApiOperation({ summary: 'Manually relate two entities (RELATED)' })
+  createRelation(@Param('wsId') wsId: string, @Body() dto: CreateRelationDto, @Req() req: any) {
+    return this.relationsService.addRelated(wsId, dto, req.user.id);
+  }
+
+  @Delete('relations/:relationId')
+  @UseGuards(WorkspaceRoleGuard)
+  @Roles('MEMBER')
+  @ApiOperation({ summary: 'Remove a manual relation (promoted/cloned relations are protected)' })
+  removeRelation(
+    @Param('wsId') wsId: string,
+    @Param('relationId') relationId: string,
+    @Req() req: any,
+  ) {
+    if (!isUUID(relationId)) {
+      throw new BadRequestException('relationId must be a valid UUID');
+    }
+    return this.relationsService.removeRelated(wsId, relationId, req.user.id);
+  }
+
+  @Get('relations/search')
+  @UseGuards(WorkspaceRoleGuard)
+  @Roles('VIEWER')
+  @ApiOperation({ summary: 'Search workspace entities for the relation picker' })
+  searchCandidates(
+    @Param('wsId') wsId: string,
+    @Query('entityType') entityType: string,
+    @Query('q') q?: string,
+  ) {
+    return this.relationsService.searchCandidates(wsId, entityType, q);
   }
 
   @Get('relations')

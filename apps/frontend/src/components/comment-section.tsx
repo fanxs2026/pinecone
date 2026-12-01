@@ -8,10 +8,10 @@ import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Skeleton } from '@/components/ui/skeleton';
 import { RichCommentEditor } from '@/components/rich-comment-editor';
+import { RichTextContent } from '@/components/rich-text-editor';
 import { MessageSquare, Trash2, AtSign, Pencil } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useAuthStore } from '@/stores/auth-store';
-import DOMPurify from 'dompurify';
 
 interface CommentSectionProps {
   workspaceId: string;
@@ -19,22 +19,9 @@ interface CommentSectionProps {
   entityId: string;
 }
 
-/** 渲染富文本评论（@提及高亮 + DOMPurify 消毒 HTML） */
+/** 渲染富文本评论（@提及高亮 + DOMPurify 消毒），与任务描述共用同一套渲染 */
 function CommentContent({ content }: { content: string }) {
-  const clean = useMemo(() => DOMPurify.sanitize(content || ''), [content]);
-  if (!content) return null;
-  return (
-    <div
-      className="prose prose-sm max-w-none text-sm text-foreground [&_a]:text-blue-600 [&_a]:underline
-        [&_table]:w-full [&_table]:border-collapse [&_table]:my-2 [&_table]:text-xs
-        [&_th]:border [&_th]:border-border [&_th]:bg-muted/60 [&_th]:px-2 [&_th]:py-1 [&_th]:font-medium
-        [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_td]:align-top
-        [&_img]:max-w-full [&_img]:rounded [&_img]:my-1
-        [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5
-        [&_li[data-type='taskItem']]:list-none [&_li[data-type='taskItem']_input]:mr-1.5"
-      dangerouslySetInnerHTML={{ __html: clean }}
-    />
-  );
+  return <RichTextContent content={content} />;
 }
 
 export default function CommentSection({ workspaceId, entityType, entityId }: CommentSectionProps) {

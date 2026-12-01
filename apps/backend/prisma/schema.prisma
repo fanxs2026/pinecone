@@ -156,8 +156,29 @@ model Workspace {
   reportSubscriptions ReportSubscription[]
   kbPageLinks       KbPageLink[]
   savedViews        SavedView[]
+  aiSetting         WorkspaceAiSetting?
 
   @@map("workspaces")
+}
+
+/// 工作区级 AI（BYO Endpoint）配置，2026-12-01
+/// - 个人用户自带 AI 账号：Base URL / 模型 / API Key 由工作区 ADMIN 自行配置
+/// - apiKeyEnc 经 secret-cipher（AES-256-GCM）加密存储，接口永不回显明文
+/// - 无记录时回退 .env（AI_API_KEY / AI_BASE_URL / AI_MODEL），保证首跑可用
+model WorkspaceAiSetting {
+  id          String   @id @default(uuid()) @db.Uuid
+  workspaceId String   @unique @db.Uuid
+  baseUrl     String   @default("https://api.openai.com/v1")
+  model       String   @default("gpt-4o-mini")
+  apiKeyEnc   String?  @db.Text
+  enabled     Boolean  @default(true)
+  updatedById String?  @db.Uuid
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@map("workspace_ai_settings")
 }
 
 model WorkspaceMember {

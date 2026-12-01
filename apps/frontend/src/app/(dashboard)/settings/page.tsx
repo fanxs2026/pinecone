@@ -29,6 +29,7 @@ import { GithubConfigPanel } from '@/components/github-config-panel';
 import { UnderlineTabs } from '@/components/underline-tabs';
 import { FeedbackConfigPanel } from '@/components/feedback-config-panel';
 import { SmtpConfigPanel } from '@/components/smtp-config-panel';
+import { AiConfigPanel } from '@/components/ai-config-panel';
 import { CustomFieldConfigPanel } from '@/components/custom-field-config-panel';
 
 const ROLE_ORDER = ['ADMIN', 'MEMBER', 'VIEWER'] as const;
@@ -65,6 +66,14 @@ export default function SettingsPage() {
   const [role, setRole] = useState<Role>('MEMBER');
   const [openMembers, setOpenMembers] = useState(true);
   const [activeTab, setActiveTab] = useState('members');
+
+  // 支持 /settings?tab=ai 直达（知识库 AI 面板未配置时引导过来）
+  // 放 effect 里读，避免 SSR 与水合首帧不一致。
+  // 只放行白名单（当前仅 ai）：否则社区版可拼 ?tab=sso / ?tab=github 绕过页签的 edition 过滤。
+  useEffect(() => {
+    const tab = new URLSearchParams(window.location.search).get('tab');
+    if (tab === 'ai') setActiveTab('ai');
+  }, []);
 
   const { data: members = [], isLoading } = useQuery({
     queryKey: ['workspace-members', workspaceId],
@@ -156,6 +165,7 @@ export default function SettingsPage() {
           ...(isEnterprise ? [{ key: 'team', label: t('tabTeam') }] : []),
           ...(isEnterprise ? [{ key: 'github', label: t('tabGithub') }] : []),
           { key: 'smtp', label: t('tabSmtp') },
+          { key: 'ai', label: t('tabAi') },
           ...(currentUser?.isSystemAdmin ? [{ key: 'admin', label: t('tabAdmin') }] : []),
         ]}
         activeKey={activeTab}
@@ -356,6 +366,11 @@ export default function SettingsPage() {
       {/* 页签9：邮件服务 SMTP（平台级，REGISTRATION_ADMIN_EMAILS 可配） */}
       {activeTab === 'smtp' && (
         <SmtpConfigPanel />
+      )}
+
+      {/* 页签：AI 服务（工作区级 BYO Endpoint，ADMIN 可配） */}
+      {activeTab === 'ai' && workspaceId && (
+        <AiConfigPanel workspaceId={workspaceId} />
       )}
 
       {/* 页签10：系统管理（操作审计，仅平台系统管理员可见） */}

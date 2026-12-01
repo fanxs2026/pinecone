@@ -41,6 +41,18 @@ export class WorkflowsController {
     return this.workflowsService.findByEntity(wsId, entityType);
   }
 
+  @Get('statuses')
+  @UseGuards(WorkspaceRoleGuard)
+  @Roles('VIEWER')
+  @ApiOperation({ summary: 'List allowed statuses for an entity type (custom workflow or built-in defaults)' })
+  @ApiQuery({ name: 'entityType', enum: EntityType })
+  statuses(@Param('wsId') wsId: string, @Query('entityType') entityType: EntityType) {
+    // 2026-11-30：前端状态下拉必须以此为准。
+    // 之前四个详情页写死常量列表，工作区一旦配了自定义工作流（或配置与常量不一致），
+    // 下拉里的状态全是「非法值」，选什么都 400 Invalid status —— 表现就是「状态改不了」。
+    return this.workflowsService.getStatuses(wsId, entityType);
+  }
+
   @Post()
   @UseGuards(WorkspaceRoleGuard)
   @Roles('MEMBER')

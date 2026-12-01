@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Trash2, Plus, Loader2, X, Clock } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { showToast } from '@/components/simple-toast';
+import { RichTextEditor } from '@/components/rich-text-editor';
 
 /**
  * 子任务编辑抽屉（2026-08-14 抽取为独立组件，供多处复用）：
@@ -164,12 +165,16 @@ export function SubtaskDrawer({
           {/* 描述 */}
           <div>
             <label className="mb-1 block text-xs font-medium text-muted-foreground">{t('description')}</label>
-            <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder={t('noDescription')}
-              className="min-h-[220px] w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm"
-            />
+            {/* 2026-11-30：子任务即 Story，描述已是富文本 HTML，textarea 会把标签当正文显示/覆盖 */}
+            <div className="h-[300px] overflow-hidden rounded-md border border-input">
+              <RichTextEditor
+                className="h-full"
+                value={description}
+                resetOnEmpty={false}
+                placeholder={t('noDescription')}
+                onChange={(html, text) => setDescription(text.trim() ? html : '')}
+              />
+            </div>
           </div>
 
           {/* 负责人 */}

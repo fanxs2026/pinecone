@@ -6,10 +6,7 @@ import { useEditor, EditorContent, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
 import Underline from '@tiptap/extension-underline';
-import { Table } from '@tiptap/extension-table';
-import { TableRow } from '@tiptap/extension-table-row';
-import { TableCell } from '@tiptap/extension-table-cell';
-import { TableHeader } from '@tiptap/extension-table-header';
+import { TableRow } from '@tiptap/extension-table';
 import { TaskList } from '@tiptap/extension-task-list';
 import { TaskItem } from '@tiptap/extension-task-item';
 import { TextAlign } from '@tiptap/extension-text-align';
@@ -22,6 +19,16 @@ import Collaboration from '@tiptap/extension-collaboration';
 import * as Y from 'yjs';
 import { WebsocketProvider } from 'y-websocket';
 import { kbCollabUrl, kbCollabPort } from '@/lib/runtime-config';
+import { showToast } from '@/components/simple-toast';
+import {
+  EditorTable,
+  EditorTableCell,
+  EditorTableHeader,
+  normalizeTableWidths,
+  selectTableColumn,
+  selectTableRow,
+  setTableWidth,
+} from './extensions/table-extensions';
 import {
   Bold, Italic, Underline as UnderlineIcon, Strikethrough,
   Palette, Highlighter,
@@ -31,6 +38,7 @@ import {
   Undo2, Redo2,
   Link2, Link2Off, ImageIcon, Table as TableIcon,
   PaintBucket,
+  Columns3, Rows3, MoveHorizontal,
 } from 'lucide-react';
 import {
   AddRowAboveIcon, AddRowBelowIcon, DeleteRowIcon,
@@ -183,6 +191,125 @@ const FONT_SIZES = ['12px', '14px', '16px', '18px', '20px', '24px', '30px', '36p
 // images must go through the attachment upload (uploads module) instead.
 const MAX_INLINE_IMAGE_BYTES = 1024 * 1024; // 1MB
 
+/**
+ * 内嵌图片压缩（2026-11-30）。
+ *
+ * 评论/描述以 HTML 存库，图片只能是 base64 —— 一张 1920×1080 截图原图
+ * 1~3MB，base64 再涨 33%，既撑爆请求体（后端 content 校验）也把行撑到几十 MB。
+ * 策略：最长边压到 1600、JPEG 0.82；小图（≤320KB 且尺寸不超）原样保留，
+ * 避免对已经足够小的图做二次有损压缩。
+ */
+const MAX_SOURCE_IMAGE_BYTES = 3 * 1024 * 1024; // 压缩前允许的原图上限
+const COMPRESS_MAX_EDGE = 1600;
+const COMPRESS_QUALITY = 0.82;
+const COMPRESS_THRESHOLD_BYTES = 320 * 1024;
+
+function readFileAsDataUrl(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('read failed'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new window.Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('decode failed'));
+    img.src = src;
+  });
+}
+
+async function prepareInlineImage(file: File): Promise<{ dataUrl: string; width: number; height: number }> {
+  const rawUrl = await readFileAsDataUrl(file);
+  const probe = await loadImageElement(rawUrl);
+  const naturalWidth = probe.naturalWidth || 0;
+  const naturalHeight = probe.naturalHeight || 0;
+  if (!naturalWidth || !naturalHeight) return { dataUrl: rawUrl, width: 0, height: 0 };
+
+  const longest = Math.max(naturalWidth, naturalHeight);
+  if (longest <= COMPRESS_MAX_EDGE && file.size <= COMPRESS_THRESHOLD_BYTES) {
+    return { dataUrl: rawUrl, width: naturalWidth, height: naturalHeight };
+  }
+
+  const scale = Math.min(1, COMPRESS_MAX_EDGE / longest);
+  const width = Math.max(1, Math.round(naturalWidth * scale));
+  const height = Math.max(1, Math.round(naturalHeight * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return { dataUrl: rawUrl, width: naturalWidth, height: naturalHeight };
+  // PNG 截图转 JPEG 会丢透明底，先铺白再绘，避免出现黑底
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(probe, 0, 0, width, height);
+  const compressed = canvas.toDataURL('image/jpeg', COMPRESS_QUALITY);
+  // 压缩反而更大（本来就是小尺寸高质量图）时取小的那个
+  return compressed.length < rawUrl.length
+    ? { dataUrl: compressed, width, height }
+    : { dataUrl: rawUrl, width: naturalWidth, height: naturalHeight };
+}
+
+/** 编辑区可用内容宽（扣掉 ProseMirror 左右 padding），图片/表格宽度以此为基准 */
+function editorContentWidth(editor: Editor): number {
+  const dom = editor.view.dom as HTMLElement;
+  const style = window.getComputedStyle(dom);
+  const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+  return Math.max(240, dom.clientWidth - padding);
+}
+
+/**
+ * 插入内嵌图片：按编辑区宽度等比收缩，并把尺寸写进 width/height 属性。
+ * 好处：① 贴大图不会一插入就溢出；② 图片节点一开始就有确定尺寸，
+ * ResizableNodeView 的等比拖拽基准不会因为图片未解码而算成 0。
+ */
+function insertInlineImage(
+  editor: Editor,
+  image: { dataUrl: string; width: number; height: number },
+): void {
+  const maxWidth = editorContentWidth(editor);
+  const sourceWidth = image.width || maxWidth;
+  const sourceHeight = image.height || Math.round(sourceWidth * 0.62);
+  const width = Math.min(sourceWidth, maxWidth);
+  const height = Math.max(1, Math.round((sourceHeight / sourceWidth) * width));
+  editor.chain().focus().setImage({ src: image.dataUrl, width, height }).run();
+}
+
+/**
+ * 调整当前选中图片的显示宽度。
+ * ratio 取 0.4 / 0.7 / 1，基准 = min(原图宽, 编辑区宽度) ——
+ * 这样小图不会被放大糊掉，大图不会撑破版面；ratio=null 表示恢复原始尺寸。
+ */
+function resizeSelectedImage(editor: Editor, ratio: number | null): void {
+  const selection = editor.state.selection as any;
+  if (!selection?.node || selection.node.type.name !== 'image') return;
+  if (ratio === null) {
+    editor.chain().focus().updateAttributes('image', { width: null, height: null }).run();
+    return;
+  }
+  const dom = editor.view.nodeDOM(selection.from) as HTMLElement | null;
+  const img = (dom?.tagName === 'IMG' ? dom : dom?.querySelector('img')) as HTMLImageElement | null;
+  const natural = img?.naturalWidth || img?.offsetWidth || editorContentWidth(editor);
+  const maxBase = Math.min(natural, editorContentWidth(editor));
+  const width = Math.max(60, Math.round(maxBase * ratio));
+  const height = img?.naturalWidth
+    ? Math.max(1, Math.round((img.naturalHeight / img.naturalWidth) * width))
+    : null;
+  editor.chain().focus().updateAttributes('image', { width, height }).run();
+}
+
+/** 插入表格后固化列宽并按满宽渲染（外观与之前一致，但从此列宽各自独立） */
+function insertTableAndFixWidths(editor: Editor): void {
+  editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+  requestAnimationFrame(() => {
+    normalizeTableWidths(editor);
+    setTableWidth(editor, { ratio: 1 });
+  });
+}
+
 export function TiptapEditor({
   content,
   onChange,
@@ -229,6 +356,8 @@ export function TiptapEditor({
   const [showLink, setShowLink] = useState(false);
   const [showFontSize, setShowFontSize] = useState(false);
   const [showCellBg, setShowCellBg] = useState(false);
+  const [showTableWidth, setShowTableWidth] = useState(false);
+  const [tableWidthInput, setTableWidthInput] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
   const [, forceUpdate] = useState(0);
 
@@ -267,29 +396,23 @@ export function TiptapEditor({
       Color,
       Highlight.configure({ multicolor: true }),
       Link.configure({ openOnClick: true }),
-      Image.configure({ inline: false, allowBase64: true }),
-      Table.configure({ resizable: true }),
-      TableRow,
-      TableCell.extend({
-        // Tiptap 默认 TableCell 无 backgroundColor/verticalAlign 属性 →
-        // setCellAttribute 静默失败。补上（背景色 + 垂直对齐），保留父级属性。
-        addAttributes() {
-          return {
-            ...(this.parent?.() ?? {}),
-            backgroundColor: {
-              default: null,
-              parseHTML: (el: HTMLElement) => el.style.backgroundColor || null,
-              renderHTML: (attrs) => attrs.backgroundColor ? { style: `background-color: ${attrs.backgroundColor}` } : {},
-            },
-            verticalAlign: {
-              default: null,
-              parseHTML: (el: HTMLElement) => el.style.verticalAlign || null,
-              renderHTML: (attrs) => attrs.verticalAlign ? { style: `vertical-align: ${attrs.verticalAlign}` } : {},
-            },
-          };
+      // 图片可自由缩放：四角手柄拖动（等比），尺寸写进 width/height 属性，
+      // 评论只读 / KB 只读 / 导出都能保真。
+      Image.configure({
+        inline: false,
+        allowBase64: true,
+        resize: {
+          enabled: true,
+          directions: ['bottom-left', 'bottom-right', 'top-left', 'top-right'],
+          minWidth: 60,
+          minHeight: 40,
+          alwaysPreserveAspectRatio: true,
         },
       }),
-      TableHeader,
+      EditorTable,
+      TableRow,
+      EditorTableCell,
+      EditorTableHeader,
     ],
     // G1 P2-C：协同态 Collaboration 必须是第一个扩展（接管文档状态）
     ...(collabRef.current
@@ -323,16 +446,15 @@ export function TiptapEditor({
             event.preventDefault();
             const file = item.getAsFile();
             if (!file) return true;
-            if (file.size > MAX_INLINE_IMAGE_BYTES) {
-              console.warn('Inline image too large (max 1MB); use attachment upload instead');
+            if (file.size > MAX_SOURCE_IMAGE_BYTES) {
+              showToast(t('imageTooLarge'));
               return true;
             }
-            const reader = new FileReader();
-            reader.onload = (e) => {
-              const dataUrl = e.target?.result as string;
-              editor?.chain().focus().setImage({ src: dataUrl }).run();
-            };
-            reader.readAsDataURL(file);
+            prepareInlineImage(file)
+              .then((image) => {
+                if (editor) insertInlineImage(editor, image);
+              })
+              .catch(() => showToast(t('imageFailed')));
             return true;
           }
         }
@@ -352,6 +474,27 @@ export function TiptapEditor({
     editor.on('selectionUpdate', onSelection);
     return () => { editor.off('selectionUpdate', onSelection); };
   }, [editor]);
+
+  // 拖拽列宽前先把所有列宽固化：未固化的列会被浏览器 auto layout 重新分配，
+  // 表现为「拖一列，其他列也跟着变」。capture 阶段先于 prosemirror 的拖拽处理执行。
+  useEffect(() => {
+    if (!editor) return;
+    const dom = editor.view.dom as HTMLElement;
+    const onMouseDownCapture = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.classList?.contains('column-resize-handle')) return;
+      normalizeTableWidths(editor);
+    };
+    dom.addEventListener('mousedown', onMouseDownCapture, true);
+    return () => dom.removeEventListener('mousedown', onMouseDownCapture, true);
+  }, [editor]);
+
+  // 表格宽度面板与其他工具栏下拉互斥，避免两个浮层叠在一起
+  useEffect(() => {
+    if (showFontSize || showTextColor || showBgColor || showLink || showCellBg) {
+      setShowTableWidth(false);
+    }
+  }, [showFontSize, showTextColor, showBgColor, showLink, showCellBg]);
 
   const setColor = useCallback((color: string) => {
     if (!editor) return;
@@ -407,6 +550,7 @@ export function TiptapEditor({
   if (!editor) return null;
 
   const inTable = editor.isActive('table');
+  const isImage = editor.isActive('image');
 
   const btnClass = (active = false) =>
     `rounded p-1.5 transition-colors ${
@@ -503,16 +647,14 @@ export function TiptapEditor({
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   if (!file) return;
-                  if (file.size > MAX_INLINE_IMAGE_BYTES) {
-                    console.warn('Inline image too large (max 1MB); use attachment upload instead');
+                  if (file.size > MAX_SOURCE_IMAGE_BYTES) {
+                    showToast(t('imageTooLarge'));
                     e.target.value = '';
                     return;
                   }
-                  const reader = new FileReader();
-                  reader.onload = (ev) => {
-                    editor.chain().focus().setImage({ src: ev.target?.result as string }).run();
-                  };
-                  reader.readAsDataURL(file);
+                  prepareInlineImage(file)
+                    .then((image) => insertInlineImage(editor, image))
+                    .catch(() => showToast(t('imageFailed')));
                   e.target.value = '';
                 }}
               />
@@ -535,7 +677,7 @@ export function TiptapEditor({
                 <Link2Off size={14} className="text-destructive" />
               </button>
             )}
-            <button type="button" onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} className={btnClass(inTable)} title={t('insertTable')}><TableIcon size={16} /></button>
+            <button type="button" onClick={() => insertTableAndFixWidths(editor)} className={btnClass(inTable)} title={t('insertTable')}><TableIcon size={16} /></button>
 
             <div className="ml-auto flex items-center gap-0.5">
               <button type="button" onClick={() => editor.chain().focus().undo().run()} className={btnClass()} title={t('undo')}><Undo2 size={16} /></button>
@@ -543,9 +685,53 @@ export function TiptapEditor({
             </div>
           </div>
 
+          {/* Toolbar Row 2 —— 图片尺寸（选中图片时出现，也可直接拖四角手柄自由缩放） */}
+          {isImage && (
+            <div className="flex flex-wrap items-center gap-1 border-b bg-muted/20 px-3 py-1.5">
+              <span className="mr-1 flex items-center gap-1 text-xs text-muted-foreground">
+                <ImageIcon size={13} /> {t('imageSize')}
+              </span>
+              <button
+                type="button"
+                onClick={() => resizeSelectedImage(editor, 0.4)}
+                className="rounded border border-border px-2 py-0.5 text-xs text-foreground hover:bg-accent"
+              >
+                {t('imageSizeSmall')}
+              </button>
+              <button
+                type="button"
+                onClick={() => resizeSelectedImage(editor, 0.7)}
+                className="rounded border border-border px-2 py-0.5 text-xs text-foreground hover:bg-accent"
+              >
+                {t('imageSizeMedium')}
+              </button>
+              <button
+                type="button"
+                onClick={() => resizeSelectedImage(editor, 1)}
+                className="rounded border border-border px-2 py-0.5 text-xs text-foreground hover:bg-accent"
+              >
+                {t('imageSizeLarge')}
+              </button>
+              <button
+                type="button"
+                onClick={() => resizeSelectedImage(editor, null)}
+                className="rounded border border-border px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent"
+              >
+                {t('imageSizeOriginal')}
+              </button>
+              <span className="ml-1 text-[11px] text-muted-foreground">{t('imageResizeHint')}</span>
+            </div>
+          )}
+
           {/* Toolbar Row 2 — table operations (only when cursor is in table) */}
           {inTable && (
             <div className="flex flex-wrap items-center gap-0.5 border-b bg-muted/20 px-3 py-1.5">
+              {/* 区域选择：整行 / 整列（矩形选择直接鼠标拖过单元格即可） */}
+              <button type="button" onClick={() => selectTableRow(editor)} className={btnClass()} title={t('selectRow')}><Rows3 size={16} /></button>
+              <button type="button" onClick={() => selectTableColumn(editor)} className={btnClass()} title={t('selectColumn')}><Columns3 size={16} /></button>
+
+              <div className="mx-1 h-5 w-px bg-border" />
+
               {/* Row ops (Confluence-style custom icons) */}
               <button type="button" onClick={() => editor.chain().focus().addRowBefore().run()} className={btnClass()} title={t('addRowBefore')}><AddRowAboveIcon /></button>
               <button type="button" onClick={() => editor.chain().focus().addRowAfter().run()} className={btnClass()} title={t('addRowAfter')}><AddRowBelowIcon /></button>
@@ -617,6 +803,83 @@ export function TiptapEditor({
                         title={c === 'transparent' ? t('clearColor') : c}
                       />
                     ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 表格宽度：按比例缩放全部列宽，列宽相对比例保持不变 */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowTableWidth(!showTableWidth);
+                    setShowTextColor(false);
+                    setShowBgColor(false);
+                    setShowLink(false);
+                    setShowFontSize(false);
+                    setShowCellBg(false);
+                  }}
+                  className={btnClass()}
+                  title={t('tableWidth')}
+                >
+                  <MoveHorizontal size={16} />
+                </button>
+                {showTableWidth && (
+                  <div className="absolute left-0 top-full z-50 mt-1 w-40 rounded border border-border bg-white p-2 shadow-lg dark:bg-slate-900">
+                    <div className="mb-1 text-[11px] text-muted-foreground">{t('tableWidth')}</div>
+                    <div className="flex flex-col gap-1">
+                      <button
+                        type="button"
+                        onClick={() => { setTableWidth(editor, { ratio: 1 }); setShowTableWidth(false); }}
+                        className="rounded px-2 py-1 text-left text-xs text-foreground hover:bg-accent"
+                      >
+                        {t('tableWidthFull')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setTableWidth(editor, { ratio: 0.75 }); setShowTableWidth(false); }}
+                        className="rounded px-2 py-1 text-left text-xs text-foreground hover:bg-accent"
+                      >
+                        {t('tableWidth75')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setTableWidth(editor, { ratio: 0.5 }); setShowTableWidth(false); }}
+                        className="rounded px-2 py-1 text-left text-xs text-foreground hover:bg-accent"
+                      >
+                        {t('tableWidth50')}
+                      </button>
+                    </div>
+                    <div className="mt-1 flex items-center gap-1 border-t border-border pt-1">
+                      <input
+                        type="number"
+                        value={tableWidthInput}
+                        onChange={(e) => setTableWidthInput(e.target.value)}
+                        placeholder={t('tableWidthPx')}
+                        className="w-16 rounded border bg-background px-1 py-0.5 text-xs outline-none focus:ring-1 focus:ring-primary/30"
+                        onKeyDown={(e) => {
+                          if (e.key !== 'Enter') return;
+                          const px = parseInt(tableWidthInput, 10);
+                          if (!Number.isFinite(px) || px <= 0) return;
+                          setTableWidth(editor, { px });
+                          setShowTableWidth(false);
+                          setTableWidthInput('');
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const px = parseInt(tableWidthInput, 10);
+                          if (!Number.isFinite(px) || px <= 0) return;
+                          setTableWidth(editor, { px });
+                          setShowTableWidth(false);
+                          setTableWidthInput('');
+                        }}
+                        className="rounded bg-primary px-2 py-0.5 text-[11px] text-primary-foreground hover:bg-primary/90"
+                      >
+                        {c('confirm')}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

@@ -4,6 +4,7 @@ import { useTranslations } from 'next-intl';
 import { useState, useEffect, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/auth-store';
+import { useEditionStore } from '@/stores/edition-store';
 import { useWorkspace } from '@/hooks/use-workspace';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { workspaceApi, dashboardApi, aiApi, DashboardStats } from '@/lib/api-client';
@@ -12,6 +13,7 @@ import { sanitizeSlugInput } from '@/lib/slug';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { MarkdownLite } from '@/components/markdown-lite';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
@@ -25,6 +27,8 @@ export default function DashboardPage() {
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const { workspace, workspaceId, isLoading: wsLoading } = useWorkspace();
+  // 版本判定：企业版模块卡在社区版隐藏（与侧边栏同口径）
+  const edition = useEditionStore((s) => s.edition);
   const setSelectedWorkspace = useWorkspaceStore((s) => s.setSelectedWorkspace);
   const [wsName, setWsName] = useState('');
   const [wsSlug, setWsSlug] = useState('');
@@ -184,9 +188,14 @@ export default function DashboardPage() {
   // 更多模块入口：可拖拽排序，顺序存 localStorage（用户本地偏好，零迁移）
   const MODULE_IDS = ['/test-plans', '/okr', '/themes', '/dashboards', '/reports', '/kb'] as const;
   const HOME_MODULES_ORDER_KEY = 'pinecone-home-modules-order';
-  const MODULE_DEFS: Record<string, { href: string; label: string; desc: string; icon: typeof Package; color: string }> = {
+  // enterpriseFeature：与后端 ENTERPRISE_FEATURES 对齐，社区版不展示该入口
+  // （2026-12-01 修：OKR 此前只过滤了侧边栏，首页卡片仍显示，点进去后端 404）
+  const MODULE_DEFS: Record<
+    string,
+    { href: string; label: string; desc: string; icon: typeof Package; color: string; enterpriseFeature?: string }
+  > = {
     '/test-plans': { href: '/test-plans', label: t('moduleTestPlans'), desc: t('moduleTestPlansDesc'), icon: ClipboardCheck, color: 'text-emerald-600' },
-    '/okr': { href: '/okr', label: t('moduleOkr'), desc: t('moduleOkrDesc'), icon: Target, color: 'text-rose-600' },
+    '/okr': { href: '/okr', label: t('moduleOkr'), desc: t('moduleOkrDesc'), icon: Target, color: 'text-rose-600', enterpriseFeature: 'okr' },
     '/themes': { href: '/themes', label: t('moduleThemes'), desc: t('moduleThemesDesc'), icon: Tags, color: 'text-fuchsia-600' },
     '/dashboards': { href: '/dashboards', label: t('moduleDashboards'), desc: t('moduleDashboardsDesc'), icon: LayoutGrid, color: 'text-sky-600' },
     '/reports': { href: '/reports', label: t('moduleReports'), desc: t('moduleReportsDesc'), icon: BarChart3, color: 'text-indigo-600' },
@@ -207,9 +216,13 @@ export default function DashboardPage() {
     try { window.localStorage.setItem(HOME_MODULES_ORDER_KEY, JSON.stringify(moduleOrder)); } catch { /* ignore */ }
   }, [moduleOrder]);
   const moduleSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  // 社区版过滤掉企业版模块卡（edition 未加载时按 community 处理，fail-closed）
+  const visibleModuleIds = MODULE_IDS.filter(
+    (id) => !MODULE_DEFS[id].enterpriseFeature || edition === 'enterprise',
+  );
   const sortedModules = moduleHydrated
-    ? [...MODULE_IDS].sort((a, b) => moduleOrder.indexOf(a) - moduleOrder.indexOf(b)).map((id) => MODULE_DEFS[id])
-    : [...MODULE_IDS].map((id) => MODULE_DEFS[id]);
+    ? [...visibleModuleIds].sort((a, b) => moduleOrder.indexOf(a) - moduleOrder.indexOf(b)).map((id) => MODULE_DEFS[id])
+    : visibleModuleIds.map((id) => MODULE_DEFS[id]);
   const handleModuleDragEnd = (event: { active: { id: string | number }; over: { id: string | number } | null }) => {
     const { active, over } = event;
     if (over && active.id !== over.id) {
@@ -347,7 +360,9 @@ export default function DashboardPage() {
                 </div>
               ) : summary ? (
                 <div className="space-y-3">
-                  <p className="whitespace-pre-wrap text-sm leading-relaxed">{summary}</p>
+                  <div className="text-sm">
+                    <MarkdownLite content={summary} />
+                  </div>
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
                     <Badge variant="outline">{summarySource === 'llm' ? t('aiSourceLlm') : t('aiSourceTemplate')}</Badge>
                     {summarySource === 'template' && <span>{t('aiSourceHint')}</span>}
@@ -377,9 +392,12 @@ export default function DashboardPage() {
               ) : insightsData ? (
                 <div className="space-y-2">
                   {insightsData.summary && (
-                    <p className="rounded-md bg-violet-50 p-3 text-sm leading-relaxed text-violet-800 dark:bg-violet-500/10 dark:text-violet-200">
-                      {insightsData.summary}
-                    </p>
+                    // 2026-12-01 对比度修复：原来 bg-violet-50 + text-violet-800 是同色系，
+                    // 只靠明度差区分，紫底紫字容易糊在一起。改为「浅紫底 + 正文色文字 + 紫色左边框」：
+                    // 文字用 text-foreground 保证可读性，颜色只用于表达"这是 AI 评述"的语义。
+                    <div className="rounded-md border-l-2 border-violet-500 bg-violet-50 px-3 py-2.5 text-foreground dark:border-violet-400 dark:bg-violet-500/10">
+                      <MarkdownLite content={insightsData.summary} />
+                    </div>
                   )}
                   {insightsData.insights.map((ins) => (
                     <div key={ins.kind} className="rounded-md border p-3">
@@ -418,7 +436,9 @@ export default function DashboardPage() {
                 </div>
               ) : weeklyData ? (
                 <div className="space-y-3">
-                  <div className="whitespace-pre-wrap rounded-md border p-4 text-sm leading-relaxed">{weeklyData.report}</div>
+                  <div className="rounded-md border p-4">
+                    <MarkdownLite content={weeklyData.report} />
+                  </div>
                   <Badge variant="outline" className="text-xs">{weeklyData.source === 'llm' ? t('aiSourceLlm') : t('aiSourceTemplate')}</Badge>
                 </div>
               ) : (

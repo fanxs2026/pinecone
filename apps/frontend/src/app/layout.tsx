@@ -9,7 +9,9 @@ import { cookies } from 'next/headers';
 import zhMessages from '@/messages/zh.json';
 import enMessages from '@/messages/en.json';
 
-const inter = Inter({ subsets: ['latin'] });
+// subsets 只含 latin：中文靠 globals.css 的 --font-sans 回退栈补齐。
+// variable 把字体族暴露成 --font-inter，供 Tailwind 的 font-sans 使用（保证下拉等控件同一栈）。
+const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
 
 const messagesMap = { zh: zhMessages, en: enMessages } as const;
 
@@ -41,7 +43,7 @@ export default async function RootLayout({
 
   return (
     <html lang={validLocale === 'zh' ? 'zh-CN' : 'en'} suppressHydrationWarning>
-      <body className={inter.className}>
+      <body className={`${inter.variable} font-sans`}>
         {/* 运行期配置：便携版启动时由 bin/run-frontend.js 依 .env 生成，
             必须在任何应用代码之前执行，故用 beforeInteractive。 */}
         <Script src="/runtime-config.js" strategy="beforeInteractive" />

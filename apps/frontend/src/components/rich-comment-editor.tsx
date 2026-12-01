@@ -1,7 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { TiptapEditor } from '@/components/kb/tiptap-editor';
+import { RichTextEditor } from '@/components/rich-text-editor';
 
 interface RichCommentEditorProps {
   value: string;
@@ -10,24 +9,12 @@ interface RichCommentEditorProps {
 }
 
 /**
- * 评论富文本编辑器——直接复用知识库完整编辑器
+ * 评论富文本编辑器——复用知识库完整编辑器
  * （图片/表格/任务列表/对齐/缩进/颜色/底色/字号/链接/撤销重做）
- * content/onChange 走 HTML 格式（outputFormat='html'）
+ * content/onChange 走 HTML 格式。
+ *
+ * 2026-11-30：编辑器主体提取到 RichTextEditor（任务描述也用它），此处仅保留评论语义。
  */
 export function RichCommentEditor({ value, onChange, placeholder }: RichCommentEditorProps) {
-  // 提交后外部置空 → 用 key 重挂载重置编辑器
-  const [resetKey, setResetKey] = useState(0);
-  useEffect(() => {
-    if (value === '') setResetKey((k) => k + 1);
-  }, [value]);
-
-  return (
-    <TiptapEditor
-      key={resetKey}
-      content={value || ''}
-      outputFormat="html"
-      placeholder={placeholder}
-      onChange={(html, text) => onChange(html as string, text)}
-    />
-  );
+  return <RichTextEditor value={value} onChange={onChange} placeholder={placeholder} />;
 }

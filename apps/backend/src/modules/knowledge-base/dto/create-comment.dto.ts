@@ -14,6 +14,7 @@ export class CreateCommentDto {
   @ApiProperty()
   @IsString()
   @MinLength(1)
-  @MaxLength(10000)
+  // 同 workspaces/comments：页面评论编辑器复用富文本，内嵌截图会远超 1 万字符
+  @MaxLength(2000000)
   body!: string;
 }

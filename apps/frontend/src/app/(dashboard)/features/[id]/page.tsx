@@ -6,6 +6,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Feature, featureApi, releaseApi, workspaceApi, relationApi, commentApi } from '@/lib/api-client';
 import { FEATURE_STATUSES } from '@/lib/entity-statuses';
 import { useWorkspace } from '@/hooks/use-workspace';
+import { useEntityStatusOptions } from '@/hooks/use-entity-statuses';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
@@ -13,6 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import EntityTabs from '@/components/entity-tabs';
 import EntityDetailHeader from '@/components/entity-detail-header';
+import { RichTextContent, RichTextEditor } from '@/components/rich-text-editor';
 import CommentSection from '@/components/comment-section';
 import HistoryTimeline from '@/components/history-timeline';
 import RelationsPanel from '@/components/relations-panel';
@@ -62,6 +64,9 @@ export default function FeatureDetailPage() {
     queryFn: () => featureApi.get(workspaceId!, id).then((r) => r.data),
     enabled: !!workspaceId && !!id,
   });
+
+  // 状态下拉以工作区实际工作流为准（写死常量会在自定义工作流下全部变成非法值）
+  const statusOptions = useEntityStatusOptions(workspaceId, 'FEATURE', feature?.status, FEATURE_STATUS_VALUES);
 
   const { data: releasesData } = useQuery({
     queryKey: ['releases', workspaceId],
@@ -190,10 +195,13 @@ export default function FeatureDetailPage() {
                 <Button size="sm" variant="ghost" onClick={() => setEditTitle(false)}>{c('cancel')}</Button>
               </div>
             ) : (
-              <div className="flex flex-1 items-center justify-between">
-                <span className="text-sm font-medium">{feature.title}</span>
-                <Button variant="ghost" size="sm" onClick={() => { setTitleVal(feature.title); setEditTitle(true); }}>{c('edit')}</Button>
-                <ShareButton workspaceId={workspaceId} entityType="FEATURE" entityId={id} />
+              <div className="flex flex-1 items-center justify-between gap-2">
+                <span className="min-w-0 text-sm font-medium">{feature.title}</span>
+                {/* 标题靠左，操作按钮统一靠右；有 Share 时编辑按钮排在它左侧 */}
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button variant="ghost" size="sm" onClick={() => { setTitleVal(feature.title); setEditTitle(true); }}>{c('edit')}</Button>
+                  <ShareButton workspaceId={workspaceId} entityType="FEATURE" entityId={id} />
+                </div>
               </div>
             )}
           </div>
@@ -203,21 +211,25 @@ export default function FeatureDetailPage() {
             <span className="w-20 shrink-0 text-sm text-muted-foreground">{c('description')}</span>
             {editDesc ? (
               <div className="flex flex-1 flex-col gap-2">
-                <textarea
-                  value={descVal}
-                  onChange={(e) => setDescVal(e.target.value)}
-                  className="min-h-[220px] w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm"
-                  autoFocus
-                  onKeyDown={(e) => { if (e.key === 'Escape') setEditDesc(false); }}
-                />
+                {/* 2026-11-30：描述升级富文本（原 textarea 结构上没法贴图/排版） */}
+                <div className="h-[380px] overflow-hidden rounded-md border border-input">
+                  <RichTextEditor
+                    className="h-full"
+                    value={descVal}
+                    resetOnEmpty={false}
+                    onChange={(html, text) => setDescVal(text.trim() ? html : '')}
+                  />
+                </div>
                 <div className="flex gap-2">
-                  <Button size="sm" onClick={() => { if (descVal !== (feature.description || '')) updateMutation.mutate({ description: descVal || undefined }); else setEditDesc(false); }}>{c('save')}</Button>
+                  <Button size="sm" onClick={() => { if (descVal !== (feature.description || '')) updateMutation.mutate({ description: descVal }); else setEditDesc(false); }}>{c('save')}</Button>
                   <Button size="sm" variant="ghost" onClick={() => setEditDesc(false)}>{c('cancel')}</Button>
                 </div>
               </div>
             ) : (
-              <div className="flex flex-1 items-center justify-between">
-                <span className="text-sm text-muted-foreground whitespace-pre-wrap">{feature.description || td('noDescription')}</span>
+              <div className="flex flex-1 items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <RichTextContent content={feature.description} placeholder={td('noDescription')} />
+                </div>
                 <Button variant="ghost" size="sm" onClick={() => { setDescVal(feature.description || ''); setEditDesc(true); }}>{c('edit')}</Button>
               </div>
             )}
@@ -245,8 +257,8 @@ export default function FeatureDetailPage() {
               value={feature.status}
               onChange={(e) => updateMutation.mutate({ status: e.target.value })}
             >
-              {FEATURE_STATUS_VALUES.map((v) => (
-                <option key={v} value={v}>{tStatus(`FEATURE_${v}`)}</option>
+              {statusOptions.map((v) => (
+                <option key={v} value={v}>{tStatus.has(`FEATURE_${v}`) ? tStatus(`FEATURE_${v}`) : v}</option>
               ))}
             </select>
             <Badge variant="secondary" className={getStatusBadgeClasses('FEATURE', feature.status)}>{tStatus(`FEATURE_${feature.status}`) || feature.status}</Badge>
@@ -441,12 +453,12 @@ export default function FeatureDetailPage() {
           }
           statusControl={
             <select
-              className="inline-flex h-6 items-center rounded-md border border-input bg-transparent px-1.5 text-xs font-medium"
+              className="inline-flex h-6 items-center rounded-md border border-input bg-transparent px-2 text-sm font-medium"
               value={feature.status}
               onChange={(e) => updateMutation.mutate({ status: e.target.value })}
             >
-              {FEATURE_STATUS_VALUES.map((v) => (
-                <option key={v} value={v}>{tStatus(`FEATURE_${v}`) || v}</option>
+              {statusOptions.map((v) => (
+                <option key={v} value={v}>{tStatus.has(`FEATURE_${v}`) ? tStatus(`FEATURE_${v}`) : v}</option>
               ))}
             </select>
           }

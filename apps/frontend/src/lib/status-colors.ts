@@ -61,6 +61,7 @@ export const STATUS_COLORS = {
   SUPPORT: {
     OPEN:        { bg: 'bg-blue-50',    border: 'border-blue-200',    text: 'text-blue-800',    badge: 'bg-blue-500',    badgeText: 'text-white' },
     IN_REVIEW:   { bg: 'bg-amber-50',   border: 'border-amber-200',   text: 'text-amber-800',   badge: 'bg-amber-500',   badgeText: 'text-white' },
+    IN_PROGRESS: { bg: 'bg-violet-50',  border: 'border-violet-200',  text: 'text-violet-800',  badge: 'bg-violet-500',  badgeText: 'text-white' },
     CLOSED:      { bg: 'bg-emerald-100',border: 'border-emerald-300', text: 'text-emerald-900', badge: 'bg-emerald-600', badgeText: 'text-white' },
   },
 } as const;

@@ -1,17 +1,19 @@
 'use client';
 
 import { useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
-import { aiApi, type KbAskResult } from '@/lib/api-client';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { aiApi, aiConfigApi, type KbAskResult } from '@/lib/api-client';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Loader2, Sparkles, ChevronDown, ChevronRight, FileText } from 'lucide-react';
+import { Loader2, Sparkles, ChevronDown, ChevronRight, FileText, Settings2 } from 'lucide-react';
+import { MarkdownLite } from '@/components/markdown-lite';
 
 /**
- * I1 知识库 AI 问答面板（2026-08-18 P0，竞品差距 G1）。
+ * 知识库 AI 问答面板。
  * 折叠式：输入问题 → POST /workspaces/:wsId/ai/kb-ask → 展示答案 + 引用来源。
- * 无 AI_API_KEY 时后端降级返回相关页面（no-key），面板同样展示，可用作"高级搜索"。
+ * 2026-12-01：AI 改为工作区级 BYO Endpoint。工作区未配置 key 时后端降级返回相关页面
+ * （source=no-key，仍可当高级搜索用），面板顶部同时给出「去配置」入口。
  */
 export function AiQaPanel({
   workspaceId,
@@ -26,6 +28,16 @@ export function AiQaPanel({
   const [open, setOpen] = useState(false);
   const [question, setQuestion] = useState('');
   const [result, setResult] = useState<KbAskResult | null>(null);
+
+  // 展开时才查配置，避免知识库首页一堆无用请求
+  const { data: aiConfig } = useQuery({
+    queryKey: ['ai-config', workspaceId],
+    queryFn: () => aiConfigApi.get(workspaceId).then((r) => r.data),
+    enabled: !!workspaceId && open,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const notConfigured = !!aiConfig && !aiConfig.configured;
 
   const askMutation = useMutation({
     mutationFn: (q: string) => aiApi.kbAsk(workspaceId, q).then((r) => r.data),
@@ -64,6 +76,21 @@ export function AiQaPanel({
 
       {open && (
         <div className="space-y-3 border-t p-3">
+          {notConfigured && (
+            <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-800">
+              <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                {t('notConfigured')}
+                <a
+                  href="/settings?tab=ai"
+                  className="ml-1 inline-flex items-center gap-0.5 underline underline-offset-2 hover:text-amber-900"
+                >
+                  <Settings2 className="h-3 w-3" />
+                  {t('goConfigure')}
+                </a>
+              </span>
+            </div>
+          )}
           <div className="flex gap-2">
             <Input
               value={question}
@@ -84,8 +111,9 @@ export function AiQaPanel({
 
           {result && (
             <div className="space-y-2 text-sm">
-              <div className="whitespace-pre-wrap rounded-md bg-muted/40 p-3 leading-relaxed">
-                {result.answer}
+              {/* LLM 回答常带 markdown（标题/表格/列表），按 markdown 渲染，纯文本也能正常显示 */}
+              <div className="rounded-md bg-muted/40 p-3">
+                <MarkdownLite content={result.answer} />
               </div>
               {result.sources.length > 0 && (
                 <div className="space-y-1">

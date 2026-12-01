@@ -14,14 +14,45 @@ const userSelect = { select: { id: true, email: true, name: true } };
 
 // SECURITY/STORAGE: page content is a Tiptap JSON stored as a DB row; inline
 // base64 images inflate it quickly. Reject oversized payloads at the API edge.
-const PAGE_CONTENT_MAX_BYTES = 512 * 1024; // 512KB serialized JSON
+// 2026-12-01：512KB → 8MB（老板拍板）。512KB 时含多张内嵌图的文档根本存不下，
+// 前端只表现为"保存不了"且无提示。Express body 上限保持 10MB（main.ts），
+// 8MB 内容 + JSON 包装仍在 10MB 以内，无需再调。
+const PAGE_CONTENT_MAX_BYTES = 8 * 1024 * 1024; // 8MB serialized JSON
+const PAGE_CONTENT_MAX_MB = PAGE_CONTENT_MAX_BYTES / (1024 * 1024);
+
+// G1 知识库 P2-A 版本快照保留策略（2026-12-01）：每页只留最近 5 个版本。
+// 内容放宽到 8MB 后，无节制快照会让 kb_page_versions 迅速膨胀（8MB × 版本数），
+// 因此每次写快照后就地裁掉更早的版本——保留回滚能力，同时给存储兜底。
+const KB_PAGE_VERSIONS_KEPT = 5;
+
+// 全文检索向量只吃正文前段：PG tsvector 有 1MB 单值硬上限（见 syncSearchVector）
+const KB_SEARCH_TEXT_MAX_CHARS = 200_000;
+
+// 纯文本正文上限（2026-12-01 审计）：contentText 走 TEXT 列无长度约束，
+// 若不校验就能用"小 content + 巨 contentText"绕过 8MB 内容上限刷存储。
+// 正常文档的纯文本远小于此值（8MB Tiptap JSON 通常只对应几百 KB 文本）。
+const PAGE_TEXT_MAX_BYTES = 2 * 1024 * 1024; // 2MB
+
+function assertPageTextSize(contentText: unknown) {
+  if (typeof contentText !== 'string') return;
+  const size = Buffer.byteLength(contentText, 'utf8');
+  if (size > PAGE_TEXT_MAX_BYTES) {
+    throw new BadRequestException(
+      `Page plain text is ${(size / (1024 * 1024)).toFixed(2)}MB, which exceeds the ${
+        PAGE_TEXT_MAX_BYTES / (1024 * 1024)
+      }MB limit`,
+    );
+  }
+}
 
 function assertPageContentSize(content: unknown) {
   if (content === undefined || content === null) return;
   const size = Buffer.byteLength(JSON.stringify(content), 'utf8');
   if (size > PAGE_CONTENT_MAX_BYTES) {
+    const actualMb = (size / (1024 * 1024)).toFixed(2);
     throw new BadRequestException(
-      `Page content exceeds ${PAGE_CONTENT_MAX_BYTES} bytes (inline images inflate storage; use attachment upload)`,
+      `Page content is ${actualMb}MB, which exceeds the ${PAGE_CONTENT_MAX_MB}MB limit. ` +
+        `Inline images bloat the document — reduce image count/size or upload them as attachments.`,
     );
   }
 }
@@ -224,14 +255,23 @@ export class KnowledgeBaseService {
   }
 
   /** searchVector 维护（P2-B）：写入时同步 tsvector，用 simple 分词（中英文按标点/空白切分，中文整串可搜） */
+  /**
+   * 同步全文检索向量。
+   *
+   * 2026-12-01：内容上限放宽到 8MB 后必须截断——PostgreSQL 的 tsvector 单值硬上限
+   * 是 1MB，直接对超大正文做 to_tsvector 会抛 "string is too long for tsvector"，
+   * 表现是保存直接 500（比原来 400 更糟）。检索只需要正文前段，截断无实际损失。
+   */
   private async syncSearchVector(tx: Prisma.TransactionClient, pageId: string, contentText: string | null | undefined) {
-    await tx.$executeRaw`UPDATE "kb_pages" SET "searchVector" = to_tsvector('simple', coalesce(${contentText ?? ''}, '')) WHERE "id" = ${pageId}`;
+    const text = (contentText ?? '').slice(0, KB_SEARCH_TEXT_MAX_CHARS);
+    await tx.$executeRaw`UPDATE "kb_pages" SET "searchVector" = to_tsvector('simple', ${text}) WHERE "id" = ${pageId}`;
   }
 
   async createPage(workspaceId: string, dto: CreatePageDto, userId: string) {
     const slug = dto.slug || slugify(dto.title);
     const path = await this.buildPath(workspaceId, dto.parentId);
     assertPageContentSize(dto.content);
+    assertPageTextSize(dto.contentText);
 
     // SECURITY: space must belong to the current workspace
     if (dto.spaceId) {
@@ -240,6 +280,20 @@ export class KnowledgeBaseService {
         select: { id: true },
       });
       if (!space) throw new NotFoundException('Space not found');
+    }
+
+    // 2026-12-01 审计修复：@@unique([workspaceId, spaceId, slug]) 不区分软删，
+    // 删掉的页面仍占着 slug → 用户重建同名文档得到 409「slug 已存在」，
+    // 而界面上根本看不到同名文档（幽灵冲突）。建页前先让软删行让位（改归档后缀）。
+    const archivedHolder = await this.prisma.kbPage.findFirst({
+      where: { workspaceId, spaceId: dto.spaceId || null, slug, deletedAt: { not: null } },
+      select: { id: true },
+    });
+    if (archivedHolder) {
+      await this.prisma.kbPage.update({
+        where: { id: archivedHolder.id },
+        data: { slug: `${slug}--deleted-${Date.now().toString(36)}` },
+      });
     }
 
     try {
@@ -283,13 +337,19 @@ export class KnowledgeBaseService {
       assertPageContentSize(dto.content);
       data.content = dto.content;
     }
-    if (dto.contentText !== undefined) data.contentText = dto.contentText;
+    if (dto.contentText !== undefined) {
+      assertPageTextSize(dto.contentText);
+      data.contentText = dto.contentText;
+    }
     if (dto.status !== undefined) data.status = dto.status;
     if (dto.sortOrder !== undefined) data.sortOrder = dto.sortOrder;
     if (dto.visibility !== undefined) data.visibility = dto.visibility;
     if (dto.allowedRoleIds !== undefined) data.allowedRoleIds = dto.allowedRoleIds;
     data.updaterId = userId;
-    data.version = page.version + 1;
+    // 2026-12-01 审计修复：版本号改为原子自增。
+    // 原写法 `page.version + 1` 基于事务外读到的旧值，两人同时保存会写入同一个版本号
+    // （后者撞 kb_page_versions 的 (pageId, version) 唯一约束 → 500/409，等于丢一次保存）。
+    data.version = { increment: 1 };
 
     // G1 知识库 P2-A：内容变化时快照旧版本（diff 预览 + 回滚数据源）
     const snapshotVersion = page.version;
@@ -312,7 +372,8 @@ export class KnowledgeBaseService {
     }
 
     // P2-12 修复：级联 path 更新 + 页面更新包进同一事务（原子，防半更新）
-    return this.prisma.$transaction(async (tx) => {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
       if (dto.parentId !== undefined && dto.parentId !== page.parentId) {
         // 防循环引用：新父级不能是自身或其子孙（事务内用 tx 保证读一致）
         await this.assertSafeParent(workspaceId, page.id, dto.parentId, tx);
@@ -337,21 +398,48 @@ export class KnowledgeBaseService {
 
       // P2-A：内容或标题变化 → 写版本快照（仅内容相关变更）
       if (dto.content !== undefined || dto.contentText !== undefined) {
-        await tx.kbPageVersion.create({
-          data: {
-            pageId: page.id,
-            version: snapshotVersion,
-            contentSnapshot: page.content as object | undefined,
-            editorId: userId,
-          },
+        // 2026-12-01 审计修复：改走原生 INSERT ... ON CONFLICT DO NOTHING。
+        // 并发保存同一页时两个事务都会尝试写同一个 snapshotVersion，用 Prisma create
+        // 会抛 P2002 并让整个 PG 事务进入 aborted 状态（后续 searchVector 同步全挂）。
+        // 冲突语义本来就是「这一版已经有人存过快照」，跳过即可，不该让保存失败。
+        const snapshotJson =
+          page.content === null || page.content === undefined ? null : JSON.stringify(page.content);
+        await tx.$executeRaw`
+          INSERT INTO "kb_page_versions" ("id", "pageId", "version", "contentSnapshot", "editorId", "createdAt")
+          VALUES (gen_random_uuid(), ${page.id}::uuid, ${snapshotVersion}, ${snapshotJson}::jsonb, ${userId}::uuid, now())
+          ON CONFLICT ("pageId", "version") DO NOTHING
+        `;
+        // 保留最近 KB_PAGE_VERSIONS_KEPT 个快照（8MB 内容下必须兜底，否则版本表爆炸）
+        const stale = await tx.kbPageVersion.findMany({
+          where: { pageId: page.id },
+          orderBy: { version: 'desc' },
+          select: { id: true },
+          skip: KB_PAGE_VERSIONS_KEPT,
         });
+        if (stale.length > 0) {
+          await tx.kbPageVersion.deleteMany({ where: { id: { in: stale.map((v) => v.id) } } });
+        }
       }
       // P2-B：同步 searchVector（事务内）
       if (dto.contentText !== undefined) {
         await this.syncSearchVector(tx, page.id, dto.contentText);
       }
       return updated;
-    });
+      });
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        // 2026-12-01 审计修复：P2002 可能来自 slug 唯一约束，也可能来自其他唯一约束，
+        // 一律报「slug 已存在」会误导（并发保存曾被错报成 slug 冲突）。
+        const target = Array.isArray(err?.meta?.target)
+          ? err.meta.target.join(',')
+          : String(err?.meta?.target ?? '');
+        if (target.includes('slug')) {
+          throw new ConflictException(`Page slug "${dto.slug}" already exists in this space`);
+        }
+        throw new ConflictException('Update conflict, please retry');
+      }
+      throw err;
+    }
   }
 
   async deletePage(workspaceId: string, id: string, role?: string) {
@@ -776,21 +864,25 @@ export class KnowledgeBaseService {
     const snap = await this.prisma.kbPageVersion.findFirst({ where: { pageId: page.id, version } });
     if (!snap) throw new NotFoundException('Version not found');
     return this.prisma.$transaction(async (tx) => {
-      const next = page.version + 1;
+      // 2026-12-01 审计修复：版本号原子自增 + 快照 ON CONFLICT DO NOTHING，
+      // 理由同 updatePage（回滚与保存可能并发，撞 (pageId, version) 唯一约束会整单失败）
       const result = await tx.kbPage.update({
         where: { id: page.id },
-        data: { content: (snap.contentSnapshot as object) ?? null, updaterId: userId, version: next },
+        data: {
+          content: (snap.contentSnapshot as object) ?? null,
+          updaterId: userId,
+          version: { increment: 1 },
+        },
         include: { author: userSelect, updater: userSelect, tags: { include: { tag: true } } },
       });
       // 回滚前快照当前版本
-      await tx.kbPageVersion.create({
-        data: {
-          pageId: page.id,
-          version: page.version,
-          contentSnapshot: page.content as object | undefined,
-          editorId: userId,
-        },
-      });
+      const snapshotJson =
+        page.content === null || page.content === undefined ? null : JSON.stringify(page.content);
+      await tx.$executeRaw`
+        INSERT INTO "kb_page_versions" ("id", "pageId", "version", "contentSnapshot", "editorId", "createdAt")
+        VALUES (gen_random_uuid(), ${page.id}::uuid, ${page.version}, ${snapshotJson}::jsonb, ${userId}::uuid, now())
+        ON CONFLICT ("pageId", "version") DO NOTHING
+      `;
       return result;
     });
   }

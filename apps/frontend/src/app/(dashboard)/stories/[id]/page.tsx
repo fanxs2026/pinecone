@@ -8,6 +8,7 @@ import { storyApi, workspaceApi, releaseApi, relationApi, commentApi, sprintsApi
 import { STORY_STATUSES } from '@/lib/entity-statuses';
 import { formatDate, formatDateTime } from '@/lib/date-utils';
 import { useWorkspace } from '@/hooks/use-workspace';
+import { useEntityStatusOptions } from '@/hooks/use-entity-statuses';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
@@ -15,6 +16,7 @@ import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import EntityTabs from '@/components/entity-tabs';
 import EntityDetailHeader from '@/components/entity-detail-header';
+import { RichTextContent, RichTextEditor } from '@/components/rich-text-editor';
 import CommentSection from '@/components/comment-section';
 import HistoryTimeline from '@/components/history-timeline';
 import RelationsPanel from '@/components/relations-panel';
@@ -94,6 +96,9 @@ export default function StoryDetailPage() {
     queryFn: () => storyApi.get(workspaceId!, id).then((r) => r.data),
     enabled: !!workspaceId && !!id,
   });
+
+  // 状态下拉以工作区实际工作流为准（写死常量会在自定义工作流下全部变成非法值）
+  const statusOptions = useEntityStatusOptions(workspaceId, 'STORY', story?.status, STORY_STATUS_VALUES);
 
   const { data: members } = useQuery({
     queryKey: ['workspace-members', workspaceId],
@@ -236,10 +241,13 @@ export default function StoryDetailPage() {
                 <Button size="sm" variant="ghost" onClick={() => setEditField(null)}>{c('cancel')}</Button>
               </div>
             ) : (
-              <div className="flex flex-1 items-center justify-between">
-                <span className="text-sm font-medium">{story.title}</span>
-                <Button variant="ghost" size="sm" onClick={() => startEdit('title')}>{c('edit')}</Button>
-                <ShareButton workspaceId={workspaceId} entityType="STORY" entityId={id} />
+              <div className="flex flex-1 items-center justify-between gap-2">
+                <span className="min-w-0 text-sm font-medium">{story.title}</span>
+                {/* 标题靠左，操作按钮统一靠右；有 Share 时编辑按钮排在它左侧 */}
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button variant="ghost" size="sm" onClick={() => startEdit('title')}>{c('edit')}</Button>
+                  <ShareButton workspaceId={workspaceId} entityType="STORY" entityId={id} />
+                </div>
               </div>
             )}
           </div>
@@ -249,17 +257,25 @@ export default function StoryDetailPage() {
             <span className="w-20 shrink-0 text-sm text-muted-foreground">{c('description')}</span>
             {editField === 'description' ? (
               <div className="flex flex-1 flex-col gap-2">
-                <textarea value={editVal} onChange={e => setEditVal(e.target.value)}
-                  className="min-h-[220px] w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm" autoFocus
-                  onKeyDown={e => { if (e.key === 'Escape') setEditField(null); }} />
+                {/* 2026-11-30：描述升级富文本（原 textarea 结构上没法贴图/排版） */}
+                <div className="h-[380px] overflow-hidden rounded-md border border-input">
+                  <RichTextEditor
+                    className="h-full"
+                    value={editVal}
+                    resetOnEmpty={false}
+                    onChange={(html, text) => setEditVal(text.trim() ? html : '')}
+                  />
+                </div>
                 <div className="flex gap-2">
                   <Button size="sm" onClick={saveEdit}>{c('save')}</Button>
                   <Button size="sm" variant="ghost" onClick={() => setEditField(null)}>{c('cancel')}</Button>
                 </div>
               </div>
             ) : (
-              <div className="flex flex-1 items-center justify-between">
-                <span className="text-sm text-muted-foreground">{story.description || td('noDescription')}</span>
+              <div className="flex flex-1 items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <RichTextContent content={story.description} placeholder={td('noDescription')} />
+                </div>
                 <Button variant="ghost" size="sm" onClick={() => startEdit('description')}>{c('edit')}</Button>
               </div>
             )}
@@ -294,8 +310,8 @@ export default function StoryDetailPage() {
               value={story.status}
               onChange={(e) => updateMutation.mutate({ status: e.target.value })}
             >
-              {STORY_STATUS_VALUES.map((v) => (
-                <option key={v} value={v}>{tStatus(`STORY_${v}`) || v}</option>
+              {statusOptions.map((v) => (
+                <option key={v} value={v}>{tStatus.has(`STORY_${v}`) ? tStatus(`STORY_${v}`) : v}</option>
               ))}
             </select>
             <Badge variant="secondary" className={getStatusBadgeClasses('STORY', story.status)}>

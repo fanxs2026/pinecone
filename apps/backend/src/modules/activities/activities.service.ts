@@ -4,6 +4,7 @@ import { EntityType, ActionType } from '../../generated/enums';
 import type { Prisma } from '../../generated/client';
 import { PaginatedResult } from '../../common/dto/pagination.dto';
 import { getClientIp } from '../../common/request-context';
+import { summarizeMetadata } from '../../common/utils/audit-metadata';
 
 @Injectable()
 export class ActivitiesService {
@@ -24,7 +25,8 @@ export class ActivitiesService {
         entityId,
         action,
         userId,
-        metadata: metadata ?? undefined,
+        // 富文本字段（含 base64 图片）先摘要化，避免单条活动记录几百 KB
+        metadata: summarizeMetadata(metadata) as unknown as Prisma.InputJsonValue,
         // 2026-08-19：请求级上下文（ALS）自动捕获客户端 IP，无需调用点传参
         ip: getClientIp(),
       },

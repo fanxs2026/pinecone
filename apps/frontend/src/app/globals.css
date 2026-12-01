@@ -4,6 +4,10 @@
    Without this, utilities like bg-primary / bg-popover / text-foreground
    are NOT generated at all (they only appear as raw CSS vars). */
 @theme inline {
+  /* 全站字体栈：Inter 只带 latin 子集，中文必须显式回退到系统中文黑体，
+     否则 body 与原生表单控件（下拉选项）会各自落到不同字体，出现"下拉字体和页面不一致"。
+     2026-12-01：先 Inter（拉丁）→ 系统中文 → 通用 sans-serif，页面与控件共用同一栈。 */
+  --font-sans: var(--app-font);
   --color-background: hsl(var(--background));
   --color-foreground: hsl(var(--foreground));
   --color-card: hsl(var(--card));
@@ -31,6 +35,10 @@
 
 @layer base {
   :root {
+    /* 字体栈单一来源：正文（font-sans）与原生表单控件共用，避免下拉选项字体与页面不一致 */
+    --app-font: var(--font-inter), -apple-system, BlinkMacSystemFont, 'Segoe UI',
+      'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC',
+      'Helvetica Neue', Arial, sans-serif;
     --background: 0 0% 100%;
     --foreground: 222.2 84% 4.9%;
     --card: 0 0% 100%;
@@ -84,12 +92,80 @@
     background-color: hsl(var(--background));
     color: hsl(var(--foreground));
   }
+  /* 原生表单控件（尤其 select 的 option 弹出层）默认使用系统 UI 字体，
+     不跟随页面字体栈，视觉上会与正文不一致。统一引用同一字体变量。 */
+  select,
+  option,
+  optgroup,
+  input,
+  textarea,
+  button {
+    font-family: var(--app-font);
+  }
 }
 
 /* Tiptap 表格样式：标题行/列加粗 + 与 logo 深绿同色系的浅绿底色 */
 .ProseMirror table th {
   font-weight: 600;
   background-color: #dcf2dc;
+}
+
+/* ===== 表格：区域选择 / 固定列宽 / 溢出滚动（2026-11-30） =====
+ * prosemirror-tables 选中单元格时只加 .selectedCell class，样式必须自己给，
+ * 否则横向/矩形选中在界面上完全看不出来（用户反馈 2.3）。 */
+.ProseMirror td,
+.ProseMirror th {
+  position: relative;
+}
+
+.ProseMirror .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(47, 111, 79, 0.16);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ProseMirror .selectedCell {
+  box-shadow: inset 0 0 0 1px rgba(47, 111, 79, 0.45);
+}
+
+/* 表格设了固定宽度或内容过宽时，允许横向滚动而不是撑破版面 */
+.ProseMirror .tableWrapper {
+  overflow-x: auto;
+}
+
+/* ===== 图片缩放手柄（Tiptap ResizableNodeView 生成的 div 无内置样式） ===== */
+.ProseMirror [data-resize-wrapper] {
+  max-width: 100%;
+}
+
+.ProseMirror [data-resize-handle] {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: #ffffff;
+  border: 1.5px solid #2f6f4f;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  z-index: 3;
+}
+
+.ProseMirror [data-resize-handle='top-left'],
+.ProseMirror [data-resize-handle='bottom-right'] {
+  cursor: nwse-resize;
+}
+
+.ProseMirror [data-resize-handle='top-right'],
+.ProseMirror [data-resize-handle='bottom-left'] {
+  cursor: nesw-resize;
+}
+
+.ProseMirror [data-resize-container]:hover [data-resize-handle],
+.ProseMirror [data-resize-container][data-resize-state='true'] [data-resize-handle] {
+  opacity: 1;
 }
 
 /* ===== Tiptap 任务列表（checkbox 与内容同行）=====

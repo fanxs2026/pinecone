@@ -29,6 +29,19 @@ cp docker/.env.prod.example .env
 # Edit .env with your passwords and secrets
 ```
 
+**Required secrets checklist** (production refuses to start / silently fails without these):
+
+| Variable | Required | Notes |
+|---|---|---|
+| `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | yes | Random 96-hex strings |
+| `DATABASE_URL` | yes | Includes DB password |
+| **`FIELD_ENCRYPTION_SECRET`** | **yes** | Derives the AES-256-GCM key for **reversibly-encrypted fields** (SMTP password, workspace AI API keys). Without it, saving those settings fails in production. Must be **separate** from JWT secrets. |
+| `PINE_EDITION` | yes | `community` (default) or `enterprise` |
+
+Generate one: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
+
+> If you already have encrypted rows (SMTP password / AI keys) from an earlier deploy and now add `FIELD_ENCRYPTION_SECRET`, those old values were encrypted with the JWT-derived key and will no longer decrypt — simply re-enter them in Settings.
+
 ### 2. Start all services
 
 ```bash

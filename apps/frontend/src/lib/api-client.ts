@@ -620,6 +620,22 @@ export const relationApi = {
     apiClient.post<Feature>(`/workspaces/${wsId}/supports/${id}/clone-to-feature`),
   cloneSupportToStory: (wsId: string, id: string, data: { featureId: string }) =>
     apiClient.post<Story>(`/workspaces/${wsId}/supports/${id}/clone-to-story`, data),
+  // 手动关联（2026-12-01）：RELATED 关系的人工建链 / 解链 / 候选搜索
+  create: (
+    wsId: string,
+    data: {
+      sourceEntityType: string;
+      sourceEntityId: string;
+      targetEntityType: string;
+      targetEntityId: string;
+    },
+  ) => apiClient.post(`/workspaces/${wsId}/relations`, data),
+  remove: (wsId: string, relationId: string) =>
+    apiClient.delete(`/workspaces/${wsId}/relations/${relationId}`),
+  searchCandidates: (wsId: string, entityType: string, q?: string) =>
+    apiClient.get<
+      { id: string; title: string; code: string | null; status: string | null; entityType: string }[]
+    >(`/workspaces/${wsId}/relations/search`, { params: { entityType, q } }),
 };
 
 export const workflowApi = {
@@ -627,6 +643,9 @@ export const workflowApi = {
   get: (wsId: string, id: string) => apiClient.get<Workflow>(`/workspaces/${wsId}/workflows/${id}`),
   byEntity: (wsId: string, entityType: string) =>
     apiClient.get<Workflow>(`/workspaces/${wsId}/workflows/by-entity`, { params: { entityType } }),
+  /** 可用状态列表：工作区自定义了工作流则返回其状态名，否则返回内置默认集 */
+  statuses: (wsId: string, entityType: string) =>
+    apiClient.get<string[]>(`/workspaces/${wsId}/workflows/statuses`, { params: { entityType } }),
   create: (wsId: string, data: { name: string; entityType: string }) =>
     apiClient.post<Workflow>(`/workspaces/${wsId}/workflows`, data),
   update: (wsId: string, id: string, data: Partial<Workflow>) =>
@@ -1350,6 +1369,41 @@ export const aiApi = {
     apiClient.post<AiWeeklyReport>(`/workspaces/${wsId}/ai/weekly-report`, range ?? {}),
   kbAsk: (wsId: string, question: string) =>
     apiClient.post<KbAskResult>(`/workspaces/${wsId}/ai/kb-ask`, { question }),
+};
+
+/** 工作区级 AI 配置（BYO Endpoint，2026-12-01） */
+export interface AiConfigView {
+  configured: boolean;
+  source: 'db' | 'env' | 'none';
+  enabled: boolean;
+  baseUrl: string;
+  model: string;
+  hasKey: boolean;
+  apiKeyMasked: string | null;
+}
+
+export interface SaveAiConfigPayload {
+  baseUrl?: string;
+  model?: string;
+  /** 留空 = 保留已存 key */
+  apiKey?: string;
+  clearApiKey?: boolean;
+  enabled?: boolean;
+}
+
+export interface AiTestResult {
+  ok: boolean;
+  message: string;
+  latencyMs?: number;
+  model?: string;
+}
+
+export const aiConfigApi = {
+  get: (wsId: string) => apiClient.get<AiConfigView>(`/workspaces/${wsId}/ai/config`),
+  save: (wsId: string, data: SaveAiConfigPayload) =>
+    apiClient.put<AiConfigView>(`/workspaces/${wsId}/ai/config`, data),
+  test: (wsId: string, data: { baseUrl?: string; model?: string; apiKey?: string }) =>
+    apiClient.post<AiTestResult>(`/workspaces/${wsId}/ai/config/test`, data),
 };
 
 // P1 AI：聚类 / 洞察 / 周报

@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { historyApi, releaseApi } from '@/lib/api-client';
 import { formatDateTime } from '@/lib/date-utils';
 import { Skeleton } from '@/components/ui/skeleton';
+import { htmlToPlainText } from '@/components/rich-text-editor';
 import { History, FileEdit, Trash2, Plus, ArrowRight, Clock } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
@@ -48,8 +49,16 @@ function describeChange(
           .map((f) => {
             const c = changes[f];
             // Translate releaseId UUIDs into user-defined release names.
-            const fmt = (v: unknown) =>
-              f.toLowerCase().includes('release') && typeof v === 'string' && v ? releaseName(v) : (v ?? '');
+            // 描述字段已是富文本：历史值可能是 HTML，这里取纯文本并截断，
+            // 避免把 <p><img src="data:..."> 原样铺在时间线上。
+            const fmt = (v: unknown): string => {
+              let text: string =
+                f.toLowerCase().includes('release') && typeof v === 'string' && v
+                  ? releaseName(v)
+                  : String(v ?? '');
+              text = htmlToPlainText(text);
+              return text.length > 80 ? `${text.slice(0, 80)}…` : text;
+            };
             return `${f}: "${fmt(c.old)}" → "${fmt(c.new)}"`;
           })
           .join('; ');

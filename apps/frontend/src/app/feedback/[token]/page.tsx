@@ -11,6 +11,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { showToast } from '@/components/simple-toast';
+import { htmlToPlainText } from '@/components/rich-text-editor';
 import { ThumbsUp, Lock, Send, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -230,7 +231,7 @@ export default function FeedbackPortalPage() {
                       {item.code && <span className="font-mono text-[11px] text-muted-foreground">{item.code}</span>}
                       <span className="text-sm font-medium break-words">{item.title}</span>
                     </div>
-                    {item.description && <p className="mt-0.5 text-xs text-muted-foreground line-clamp-2">{item.description}</p>}
+                    {item.description && <p className="mt-0.5 text-xs text-muted-foreground line-clamp-2">{htmlToPlainText(item.description)}</p>}
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                       {item.themes.map((th) => (
                         <Badge key={th} variant="secondary" className="text-[10px]">{th}</Badge>

@@ -7,6 +7,7 @@ import { supportApi, relationApi, featureApi, workspaceApi, commentApi, releaseA
 import { SUPPORT_STATUSES as SUPPORT_STATUSES_ALL, SUPPORT_SEVERITIES, SUPPORT_SEVERITY_LABELS } from '@/lib/entity-statuses';
 import { formatDate, formatDateTime } from '@/lib/date-utils';
 import { useWorkspace } from '@/hooks/use-workspace';
+import { useEntityStatusOptions } from '@/hooks/use-entity-statuses';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -16,6 +17,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import EntityTabs from '@/components/entity-tabs';
 import EntityDetailHeader from '@/components/entity-detail-header';
 import CommentSection from '@/components/comment-section';
+import { RichTextContent, RichTextEditor } from '@/components/rich-text-editor';
 import HistoryTimeline from '@/components/history-timeline';
 import RelationsPanel from '@/components/relations-panel';
 import { GithubLinksSection } from '@/components/github-links-section';
@@ -34,6 +36,7 @@ const SUPPORT_STATUSES: { value: string; color: string }[] = SUPPORT_STATUSES_AL
   color: {
     OPEN: 'bg-blue-100 text-blue-700',
     IN_REVIEW: 'bg-yellow-100 text-yellow-700',
+    IN_PROGRESS: 'bg-violet-100 text-violet-700',
     CLOSED: 'bg-green-100 text-green-700',
   }[v] ?? 'bg-gray-100 text-gray-700',
 }));
@@ -60,6 +63,7 @@ export default function SupportDetailPage() {
   const statusLabelMap: Record<string, string> = {
     OPEN: t('open'),
     IN_REVIEW: t('inReview'),
+    IN_PROGRESS: t('inProgress'),
     CLOSED: t('closed'),
   };
 
@@ -84,6 +88,9 @@ export default function SupportDetailPage() {
     queryFn: () => supportApi.get(workspaceId!, id).then((r) => r.data),
     enabled: !!workspaceId && !!id,
   });
+
+  // 状态下拉以工作区实际工作流为准（写死常量会在自定义工作流下全部变成非法值）
+  const statusOptions = useEntityStatusOptions(workspaceId, 'SUPPORT', support?.status, SUPPORT_STATUSES_ALL);
 
   const { data: featuresData } = useQuery({
     queryKey: ['features', workspaceId],
@@ -233,10 +240,13 @@ export default function SupportDetailPage() {
                 <Button size="sm" variant="ghost" onClick={() => setEditTitle(false)}>{c('cancel')}</Button>
               </div>
             ) : (
-              <div className="flex flex-1 items-center justify-between">
-                <span className="text-sm font-medium">{support.title}</span>
-                <Button variant="ghost" size="sm" onClick={() => { setTitleVal(support.title); setEditTitle(true); }}>{c('edit')}</Button>
-                <ShareButton workspaceId={workspaceId} entityType="SUPPORT" entityId={id} />
+              <div className="flex flex-1 items-center justify-between gap-2">
+                <span className="min-w-0 text-sm font-medium">{support.title}</span>
+                {/* 标题靠左，操作按钮统一靠右；有 Share 时编辑按钮排在它左侧 */}
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button variant="ghost" size="sm" onClick={() => { setTitleVal(support.title); setEditTitle(true); }}>{c('edit')}</Button>
+                  <ShareButton workspaceId={workspaceId} entityType="SUPPORT" entityId={id} />
+                </div>
               </div>
             )}
           </div>
@@ -246,21 +256,25 @@ export default function SupportDetailPage() {
             <span className="w-20 shrink-0 text-sm text-muted-foreground">{c('description')}</span>
             {editDesc ? (
               <div className="flex flex-1 flex-col gap-2">
-                <textarea
-                  value={descVal}
-                  onChange={(e) => setDescVal(e.target.value)}
-                  className="min-h-[220px] w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm"
-                  autoFocus
-                  onKeyDown={(e) => { if (e.key === 'Escape') setEditDesc(false); }}
-                />
+                {/* 2026-11-30：描述升级富文本（原 textarea 结构上没法贴图/排版） */}
+                <div className="h-[380px] overflow-hidden rounded-md border border-input">
+                  <RichTextEditor
+                    className="h-full"
+                    value={descVal}
+                    resetOnEmpty={false}
+                    onChange={(html, text) => setDescVal(text.trim() ? html : '')}
+                  />
+                </div>
                 <div className="flex gap-2">
-                  <Button size="sm" onClick={() => { if (descVal !== (support.description || '')) updateMutation.mutate({ description: descVal || undefined }); else setEditDesc(false); }}>{c('save')}</Button>
+                  <Button size="sm" onClick={() => { if (descVal !== (support.description || '')) updateMutation.mutate({ description: descVal }); else setEditDesc(false); }}>{c('save')}</Button>
                   <Button size="sm" variant="ghost" onClick={() => setEditDesc(false)}>{c('cancel')}</Button>
                 </div>
               </div>
             ) : (
-              <div className="flex flex-1 items-center justify-between">
-                <span className="text-sm text-muted-foreground whitespace-pre-wrap">{support.description || td('noDescription')}</span>
+              <div className="flex flex-1 items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <RichTextContent content={support.description} placeholder={td('noDescription')} />
+                </div>
                 <Button variant="ghost" size="sm" onClick={() => { setDescVal(support.description || ''); setEditDesc(true); }}>{c('edit')}</Button>
               </div>
             )}
@@ -274,8 +288,8 @@ export default function SupportDetailPage() {
               value={support.status}
               onChange={(e) => updateMutation.mutate({ status: e.target.value })}
             >
-              {SUPPORT_STATUSES.map((s) => (
-                <option key={s.value} value={s.value}>{statusLabelMap[s.value]}</option>
+              {statusOptions.map((s) => (
+                <option key={s} value={s}>{statusLabelMap[s] || s}</option>
               ))}
             </select>
             <Badge variant="secondary" className={statusColorMap[support.status] || ''}>
@@ -564,12 +578,12 @@ export default function SupportDetailPage() {
           }
           statusControl={
             <select
-              className="inline-flex h-6 items-center rounded-md border border-input bg-transparent px-1.5 text-xs font-medium"
+              className="inline-flex h-6 items-center rounded-md border border-input bg-transparent px-2 text-sm font-medium"
               value={support.status}
               onChange={(e) => updateMutation.mutate({ status: e.target.value })}
             >
-              {SUPPORT_STATUSES.map((s) => (
-                <option key={s.value} value={s.value}>{statusLabelMap[s.value] || s.value}</option>
+              {statusOptions.map((s) => (
+                <option key={s} value={s}>{statusLabelMap[s] || s}</option>
               ))}
             </select>
           }

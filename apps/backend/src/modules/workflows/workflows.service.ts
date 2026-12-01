@@ -382,7 +382,8 @@ const DEFAULT_ENTITY_STATUSES: Record<EntityType, Array<{ key: string }>> = {
     { key: 'IN_VERIFICATION' }, { key: 'CLOSED' },
   ],
   SUPPORT: [
-    { key: 'OPEN' }, { key: 'IN_REVIEW' }, { key: 'CLOSED' },
+    // 2026-11-30：IN_REVIEW（评审中）与 IN_PROGRESS（处理中）是两种语义，不可互相替代
+    { key: 'OPEN' }, { key: 'IN_REVIEW' }, { key: 'IN_PROGRESS' }, { key: 'CLOSED' },
   ],
   TEST_CASE: [],
   IMPORT_JOB: [],

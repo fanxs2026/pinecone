@@ -38,6 +38,7 @@ export const STORY_STATUSES = [
 export const SUPPORT_STATUSES = [
   'OPEN',
   'IN_REVIEW',
+  'IN_PROGRESS',
   'CLOSED',
 ] as const;
 

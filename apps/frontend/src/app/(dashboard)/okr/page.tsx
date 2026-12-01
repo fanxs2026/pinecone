@@ -13,9 +13,10 @@ import { Plus, Target, Trash2, Link2, Unlink, Loader2, Pencil, Check, X } from '
 import { useTranslations } from 'next-intl';
 import { showToast } from '@/components/simple-toast';
 import { cn } from '@/lib/utils';
+import { EnterpriseGate } from '@/components/enterprise-gate';
 
 /** P3-A OKR 目标对齐：目标列表 + KR + 关联工作项 + 自动达成率 */
-export default function OkrPage() {
+function OkrPage() {
   const t = useTranslations('okr');
   const { workspaceId } = useWorkspace();
   const queryClient = useQueryClient();
@@ -347,5 +348,19 @@ function KrRow({ kr, workspaceId, features, stories, releases, invalidate, t, on
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * 2026-12-01：OKR 属企业版功能（后端模块只在 EE overlay，社区版 /okr/* 返回 404）。
+ * 侧边栏与首页卡片虽已按 edition 过滤，但直接访问 URL 仍会渲染完整界面并让用户"填了没保存"，
+ * 这里用 EnterpriseGate 兜底：社区版只显示说明，不挂载业务界面（也不会发任何请求）。
+ */
+export default function OkrPageGate() {
+  const tHome = useTranslations('home');
+  return (
+    <EnterpriseGate feature="okr" featureName={tHome('moduleOkr')}>
+      <OkrPage />
+    </EnterpriseGate>
   );
 }

@@ -83,6 +83,7 @@ export default function SupportsPage() {
   const statusLabelMap: Record<string, string> = {
     OPEN: t('open'),
     IN_REVIEW: t('inReview'),
+    IN_PROGRESS: t('inProgress'),
     CLOSED: t('closed'),
   };
 

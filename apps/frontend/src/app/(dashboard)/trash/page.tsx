@@ -13,6 +13,7 @@ import { Archive, RotateCcw, Trash2 } from 'lucide-react';
 import { formatDateTime } from '@/lib/date-utils';
 import { showToast } from '@/components/simple-toast';
 import { Input } from '@/components/ui/input';
+import { EnterpriseGate } from '@/components/enterprise-gate';
 
 const TYPE_META: { key: keyof TrashBundle; label: string; color: string }[] = [
   { key: 'ideas', label: '创意', color: 'bg-purple-100 text-purple-700' },
@@ -26,7 +27,7 @@ const TYPE_KEY_MAP: Record<string, string> = {
   ideas: 'IDEA', features: 'FEATURE', stories: 'STORY', supports: 'SUPPORT', testCases: 'TEST_CASE',
 };
 
-export default function TrashPage() {
+function TrashPage() {
   const t = useTranslations('trash');
   const c = useTranslations('common');
   const queryClient = useQueryClient();
@@ -270,5 +271,17 @@ export default function TrashPage() {
         })
       )}
     </div>
+  );
+}
+
+/**
+ * 2026-12-01：回收站属企业版功能（社区版 /trash/* 返回 404），直接访问 URL 时用 EnterpriseGate 兜底。
+ */
+export default function TrashPageGate() {
+  const tNav = useTranslations('nav');
+  return (
+    <EnterpriseGate feature="trash" featureName={tNav('trash')}>
+      <TrashPage />
+    </EnterpriseGate>
   );
 }
