@@ -3762,3 +3762,37 @@ BEGIN
         END IF;
     END IF;
 END $$;
+
+--
+-- ⑤ workspace_ai_settings（2026-12-01）：工作区级 AI（BYO Endpoint）配置
+--    个人用户自带 AI 账号：Base URL / 模型 / 加密 API Key 按工作区隔离。
+--    apiKeyEnc 由服务端 AES-256-GCM 加密后写入，本表不存明文。
+--
+CREATE TABLE IF NOT EXISTS public.workspace_ai_settings (
+    "id"          uuid                     NOT NULL,
+    "workspaceId" uuid                     NOT NULL,
+    "baseUrl"     text                     NOT NULL DEFAULT 'https://api.openai.com/v1',
+    "model"       text                     NOT NULL DEFAULT 'gpt-4o-mini',
+    "apiKeyEnc"   text,
+    "enabled"     boolean                  NOT NULL DEFAULT true,
+    "updatedById" uuid,
+    "createdAt"   timestamp(3) without time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt"   timestamp(3) without time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "workspace_ai_settings_pkey" PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "workspace_ai_settings_workspaceId_key"
+    ON public.workspace_ai_settings ("workspaceId");
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conname = 'workspace_ai_settings_workspaceId_fkey'
+    ) AND to_regclass('public.workspaces') IS NOT NULL THEN
+        ALTER TABLE public.workspace_ai_settings
+            ADD CONSTRAINT "workspace_ai_settings_workspaceId_fkey"
+            FOREIGN KEY ("workspaceId") REFERENCES public.workspaces ("id")
+            ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+END $$;

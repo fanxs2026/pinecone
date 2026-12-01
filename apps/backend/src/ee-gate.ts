@@ -30,7 +30,10 @@ const EE_MODULE_PATHS: string[] = [
   '@ee/api-tokens/api-tokens.module',
   '@ee/teams/teams.module',
   '@ee/trash/trash.module',
-  '@ee/ai/ai.module',
+  // AI 模块已于 2026-12-01 移入主仓库（社区版开放），此处不再列出。
+  // 注意：本文件会被 scripts/pack-portable.js 用正则扫描抽取模块清单，
+  // 所以这里**不要**写出完整的 @ee 路径字样，否则会被当成仍在使用。
+  // 若加回会与主仓库 AiController 重复注册同一路由。
   '@ee/okr/okr.module',
 ];
 

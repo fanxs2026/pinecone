@@ -59,8 +59,16 @@ const ARCH = process.arch;
 const EDITION = (getArg('edition', 'ce') || 'ce').toLowerCase();
 if (EDITION !== 'ce' && EDITION !== 'ee') fail('unknown --edition: ' + EDITION);
 const OVERLAY = getArg('overlay', path.join(ROOT, '..', 'pinecone-overlay'));
+// --datestamp[=YYYYMMDD]：包名追加日期戳，便于区分不同批次的产物
+// （不带值时自动取当天；stage 目录与 zip 名会一起带上，互不覆盖）
+const DATESTAMP = getArg(
+  'datestamp',
+  hasFlag('--datestamp') ? new Date().toISOString().slice(0, 10).replace(/-/g, '') : '',
+).replace(/[^0-9]/g, '');
 const PKG_NAME =
-  'pinecone-' + EDITION + '-portable-' + VERSION + '-' + PLATFORM + '-' + ARCH;
+  'pinecone-' + EDITION + '-portable-' + VERSION +
+  (DATESTAMP ? '-' + DATESTAMP : '') +
+  '-' + PLATFORM + '-' + ARCH;
 // Build copy lives INSIDE apps/backend so tsc resolves the real node_modules by
 // ordinary parent-directory walking. A junction does not survive Node/tsc module
 // resolution on this pnpm layout (verified: realpath works, require.resolve fails).
