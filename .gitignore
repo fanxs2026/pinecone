@@ -129,3 +129,6 @@ scripts/lib/licence-key.js
 ../pinecone-license-keys/
 # 兜底：任何版本（社区版 / 企业版）都不得在设置页提供这两个入口
 apps/frontend/src/app/(dashboard)/admin/
+
+# 用户手册属本地交付物，不纳入公开仓库（文件保留在本机）
+/deliverables/user-manual-*.md
