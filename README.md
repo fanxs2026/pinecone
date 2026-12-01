@@ -3,10 +3,10 @@
 > English is the primary language for this README. A Chinese version is available at [README.zh-CN.md](./README.zh-CN.md).
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.0-green.svg)]()
+[![Version](https://img.shields.io/badge/version-1.0-green.svg)]()
 [![CI](https://img.shields.io/badge/CI-passing-brightgreen.svg)]()
 
-Pinecone is an enterprise requirements management platform covering the full lifecycle of **Ideas, Features, Stories and Support tickets**, extended with a complete **product discovery layer (feedback portal / voting / theme aggregation / RICE·ICE priority scoring), a testing loop (cases / runs / plans / CI / manual walkthrough), an open platform (Webhooks / CSV import / generic CI ingestion), enterprise integration (SSO OIDC·SAML + SCIM provisioning), governance & security (audit / encrypted backup / recycle bin), and smart experience (AI summary / PWA / Gantt / public roadmap narrative)**.
+Pinecone is an enterprise requirements management platform covering the full lifecycle of **Ideas, Features, Stories and Support tickets**, extended with a complete **product discovery layer (feedback portal / voting / theme aggregation / RICE·ICE priority scoring), a testing loop (cases / runs / plans / CI / manual walkthrough), an open platform (Webhooks / CSV import / generic CI ingestion), enterprise integration (SSO OIDC·SAML + SCIM provisioning), governance & security (audit / encrypted backup / recycle bin), and smart experience (AI capabilities / PWA / Gantt / public roadmap narrative)**. AI is available in the Community edition with per-workspace BYO configuration (each workspace supplies its own model endpoint and key).
 
 ---
 
@@ -32,6 +32,7 @@ Pinecone is an enterprise requirements management platform covering the full lif
 
 ### Core Entities & Collaboration
 - **Four-entity lifecycle**: Idea (requirement) / Feature / Story (task) / Support ticket — CRUD, status flow, kanban drag-and-drop, clone & promote relations.
+- **Entity relations (auto + manual)**: promotions/clones build a traceability chain automatically; any two entities can be linked manually, searchable by title or **entity code** (e.g. `F-2` / `S-9`) across types, bidirectional, deduplicated, unlinkable (traceability links are protected).
 - **Release management**: organize requirements and tasks by release cycle, with a switchable list ⇄ Gantt view.
 - **Comments / Time tracking / Attachments**: entity comments, TimeEntry logging, MIME-whitelist uploads.
 - **Knowledge Base**: spaces / pages / templates / page move / Markdown export, rich text (task lists, tables).
@@ -82,13 +83,13 @@ Pinecone follows an **Open Core** model: this public repository contains the **C
 | Encrypted backup (AES-256-GCM) & recycle bin | — | ✅ |
 | CI result ingestion (GitHub / GitLab / Gitee) | — | ✅ |
 | Automation rules engine | ✅ (engine) | ✅ (rule management UI) |
-| AI summary (BYO endpoint) | ✅ | ✅ |
-| License management & instance telemetry | — | ✅ |
+| AI capabilities (summary / insights / weekly report / subtask breakdown / theme clustering / KB Q&A, BYO endpoint) | ✅ | ✅ |
+| Enterprise licence (`PINE_LICENSE_KEY` env var) | — | ✅ |
 
-> Community deployments run with `PINE_EDITION=community` (default): enterprise endpoints return `403` and enterprise UI surfaces show an upgrade card. See [`docs/enterprise.md`](docs/enterprise.md) for the full Enterprise feature overview.
+> Community deployments run with `PINE_EDITION=community` (default): enterprise endpoints return `403` and enterprise entries are hidden (opening the URL directly shows an "Enterprise feature" notice). Enterprise requires both `PINE_EDITION=enterprise` and a valid `PINE_LICENSE_KEY`; without a licence it falls back to Community automatically.
 
 ### Smart & UX
-- **AI summary**: BYO (bring your own API key, OpenAI-compatible endpoint, supports on-prem models) generates workspace / release overviews; auto template fallback when no key.
+- **AI capabilities (per-workspace BYO config)**: set your own OpenAI-compatible endpoint + model + API key under Settings → AI service (key encrypted at rest, only last 4 chars shown). Works with DeepSeek / Kimi / Zhipu / OpenAI / self-hosted gateway / local Ollama. Six capabilities: workspace & release summary, automated insights (rule engine + AI commentary), weekly report, subtask breakdown, feedback theme clustering, KB Q&A (retrieval + cited sources). **Every capability degrades gracefully** when unconfigured (template summary / rule results / search results) — never errors.
 - **PWA offline**: Service Worker precache + offline fallback, installable to desktop / phone.
 - **Draggable Gantt**: drag bars in the release plan view to adjust start/end, drag edges to stretch, drag diamonds to change milestone dates.
 - **Public roadmap sharing (NARRATIVE)**: a release cycle can generate a share token exposing a **narrative roadmap** (grouped by status + milestones + multi-release aggregation), with brandable title/color; voters receive in-app / email notifications on status changes.
@@ -209,7 +210,7 @@ COOKIE_SECURE=true     # must match https
 For customer environments without source access, distribute the single `pinecone-release-*.zip` package:
 
 ```bash
-unzip pinecone-release-1.0.0.zip
+unzip pinecone-release-1.0.zip
 cd <package dir>
 docker load < pinecone-backend.tar
 docker load < pinecone-frontend.tar
@@ -345,11 +346,11 @@ pnpm --filter frontend typecheck # tsc --noEmit
 
 | Document | Description |
 |---|---|
-| [User Manual (EN)](deliverables/user-manual-pinecone-1.0-EN.md) | End-user usage guide |
-| [User Manual (CN)](deliverables/user-manual-pinecone-1.0-CN.md) | 用户操作手册（中文） |
 | [Deployment Guide (EN)](deliverables/deployment-pinecone-EN.md) | Docker + no-Docker deployment |
 | [Deployment Guide (CN)](deliverables/deployment-pinecone-CN.md) | 部署说明（Docker / 无 Docker） |
 | [Enterprise SSO Guide](deliverables/sso-enterprise-guide-1.0.0.md) | OIDC / SAML / SCIM IdP config cheat-sheet |
+
+> End-user manuals ship with the installation package (a full Chinese manual is also built into the in-product Knowledge Base); they are not kept in this repository.
 
 ---
 

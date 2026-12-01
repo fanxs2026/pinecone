@@ -3,10 +3,10 @@
 > 中文版 README。英文主版请见 [README.md](./README.md)。
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.0-green.svg)]()
+[![Version](https://img.shields.io/badge/version-1.0-green.svg)]()
 [![CI](https://img.shields.io/badge/CI-passing-brightgreen.svg)]()
 
-Pinecone 是一个面向企业的需求管理平台，覆盖**需求、特性、任务、支持单**的全生命周期管理，并延伸出完整的**产品发现层（客户反馈门户 / 投票 / 主题聚合 / 优先级评分 RICE·ICE）、测试闭环（用例 / 执行 / 计划 / CI 集成 / 手动走查）、开放平台（Webhook / CSV 导入 / 通用 CI 回写）、企业集成（SSO OIDC·SAML + SCIM 预配）、治理安全（审计 / 加密备份 / 回收站）与智能化体验（AI 摘要 / PWA / 甘特 / 公开路线图叙事）**。
+Pinecone 是一个面向企业的需求管理平台，覆盖**需求、特性、任务、支持单**的全生命周期管理，并延伸出完整的**产品发现层（客户反馈门户 / 投票 / 主题聚合 / 优先级评分 RICE·ICE）、测试闭环（用例 / 执行 / 计划 / CI 集成 / 手动走查）、开放平台（Webhook / CSV 导入 / 通用 CI 回写）、企业集成（SSO OIDC·SAML + SCIM 预配）、治理安全（审计 / 加密备份 / 回收站）与智能化体验（AI 能力 / PWA / 甘特 / 公开路线图叙事）**。AI 能力已开放到社区版，采用工作区级 BYO 配置（每个工作区填自己的模型端点与 Key）。
 
 ---
 
@@ -32,6 +32,7 @@ Pinecone 是一个面向企业的需求管理平台，覆盖**需求、特性、
 
 ### 核心实体与协作
 - **四类实体全生命周期**：Idea（需求）/ Feature（特性）/ Story（任务）/ Support（支持单），CRUD、状态流转、看板拖拽、克隆与 promote 关联。
+- **实体关联（自动 + 手动）**：升级/克隆自动建立追溯链；任意两个实体可手动关联，支持按标题或**实体编码**（如 `F-2` / `S-9`）跨类型搜索，双向可见、防重复、可解链（追溯链不可删）。
 - **Release 发布周期管理**：按发布批次组织需求与任务，甘特视图（列表 ⇄ 甘特图切换）。
 - **评论 / 工时 / 附件**：实体评论、TimeEntry 工时、MIME 白名单上传。
 - **知识库**：空间 / 页面 / 模板 / 页面移动 / 导出 Markdown，富文本（含任务列表、表格）。
@@ -82,13 +83,13 @@ Pinecone 采用 **Open Core** 模式：本公开仓库包含**社区版**（全�
 | 加密备份（AES-256-GCM）与回收站 | — | ✅ |
 | CI 结果回写（GitHub / GitLab / Gitee） | — | ✅ |
 | 自动化规则引擎 | ✅（引擎） | ✅（规则管理 UI） |
-| AI 摘要（BYO 端点） | ✅ | ✅ |
-| License 管理与实例遥测 | — | ✅ |
+| AI 能力（摘要 / 洞察 / 周报 / 子任务拆解 / 主题聚类 / 知识库问答，BYO 端点） | ✅ | ✅ |
+| 企业授权（`PINE_LICENSE_KEY` 环境变量配置） | — | ✅ |
 
-> 社区版以 `PINE_EDITION=community`（默认）运行：企业端点返回 `403`，企业 UI 面展示升级卡片。完整企业功能概览见 [`docs/enterprise.md`](docs/enterprise.md)。
+> 社区版以 `PINE_EDITION=community`（默认）运行：企业端点返回 `403`，企业功能入口不展示（直接访问 URL 会看到「该功能属于企业版」的说明页）。企业版需同时设置 `PINE_EDITION=enterprise` 与有效的 `PINE_LICENSE_KEY`，未授权时自动降级为社区版。
 
 ### 智能化与体验
-- **AI 摘要**：BYO（自带 API Key，OpenAI 兼容端点，支持内网模型）生成工作区 / 发布概况，无 Key 自动模板降级。
+- **AI 能力（工作区级 BYO 配置）**：在「设置 → AI 服务」为每个工作区填自己的 OpenAI 兼容端点 + 模型 + API Key（Key 加密存储、只回掩码），支持 DeepSeek / Kimi / 智谱 / OpenAI / 企业网关 / 本地 Ollama。六项能力：工作区与发布摘要、自动洞察（规则引擎 + AI 评述）、自动周报、子任务 AI 拆解、反馈主题聚类、知识库问答（检索 + 引用来源）。**未配置时全部优雅降级**（模板摘要 / 规则结果 / 检索结果），不报错。
 - **PWA 离线**：Service Worker 预缓存 + 离线回退，可安装到桌面 / 手机。
 - **可拖拽甘特**：发布计划视图内拖拽条形调整起止、拖边缘拉伸、拖菱形改里程碑日期。
 - **公开发布分享（NARRATIVE）**：发布周期可生成分享令牌，对外展示**叙事化路线图**（按状态分组 + 里程碑 + 多发布聚合），支持品牌化标题/配色；投票人状态变更会收到站内/邮件通知。
@@ -209,7 +210,7 @@ COOKIE_SECURE=true     # 必须与 https 同步开启
 客户环境无需源码，直接分发 `pinecone-release-*.zip` 单包：
 
 ```bash
-unzip pinecone-release-1.0.0.zip
+unzip pinecone-release-1.0.zip
 cd <包目录>
 docker load < pinecone-backend.tar
 docker load < pinecone-frontend.tar
@@ -343,11 +344,11 @@ pnpm --filter frontend typecheck # tsc --noEmit
 
 | 文档 | 说明 |
 |---|---|
-| [用户手册（英文）](deliverables/user-manual-pinecone-1.0-EN.md) | End-user usage guide |
-| [用户手册（中文）](deliverables/user-manual-pinecone-1.0-CN.md) | 功能使用说明 |
 | [部署说明（英文）](deliverables/deployment-pinecone-EN.md) | Docker + 无 Docker 部署 |
 | [部署说明（中文）](deliverables/deployment-pinecone-CN.md) | 部署说明（Docker / 无 Docker） |
 | [企业 SSO 对接指南](deliverables/sso-enterprise-guide-1.0.0.md) | OIDC / SAML / SCIM IdP 配置速查 |
+
+> 终端用户操作手册随安装包交付（产品内「知识库」亦内置完整中文手册），不在本仓库内。
 
 ---
 
