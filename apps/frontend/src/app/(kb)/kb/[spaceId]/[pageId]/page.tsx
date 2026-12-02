@@ -92,6 +92,26 @@ export default function PageDetailPage() {
     },
     onError: () => showToast(t('moveFailed')),
   });
+
+  // 删除文档（后端软删 + 级联子文档）。确认弹窗在 PageTree / 工具栏处各自发起。
+  const deletePageMutation = useMutation({
+    mutationFn: (id: string) => kbPagesApi.remove(workspaceId!, id),
+    onError: () => showToast(t('deletePageFailed')),
+  });
+
+  const handleDeletePage = useCallback(
+    (id: string) => {
+      deletePageMutation.mutate(id, {
+        onSuccess: () => {
+          queryClient.invalidateQueries({ queryKey: ['kb-pages-tree', workspaceId, spaceId] });
+          queryClient.removeQueries({ queryKey: ['kb-page', workspaceId, id] });
+          // 删掉的是正在编辑的这篇 → 退回空间首页；删子页则留在原地
+          if (id === pageId) router.push(`/kb/${spaceId}`);
+        },
+      });
+    },
+    [deletePageMutation, queryClient, workspaceId, spaceId, pageId, router],
+  );
   const moveCandidates = useMemo(() => {
     const flatten = (nodes: any[], depth: number): { id: string; label: string }[] => {
       let out: { id: string; label: string }[] = [];
@@ -299,6 +319,7 @@ export default function PageDetailPage() {
         pages={treePages}
         selectedPageId={pageId}
         onNewPage={() => router.push(`/kb/${spaceId}/new`)}
+        onDeletePage={handleDeletePage}
       />
 
       {/* Right: content */}
@@ -372,6 +393,19 @@ export default function PageDetailPage() {
                   ))}
                 </select>
               </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-muted-foreground hover:text-destructive"
+                title={t('deletePage')}
+                onClick={() => {
+                  if (window.confirm(t('deletePageConfirm', { title: page.title }))) {
+                    handleDeletePage(pageId);
+                  }
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
             </>
           ) : (
             <>

@@ -11,7 +11,7 @@ import { PageTree } from '@/components/kb/page-tree';
 import { AiQaPanel } from '@/components/kb/ai-qa-panel';
 import { Button } from '@/components/ui/button';
 import {
-  ChevronRight, FileText, Pencil, FolderTree, X,
+  ChevronRight, FileText, Pencil, FolderTree, X, Trash2,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -58,8 +58,7 @@ export default function SpaceDetailPage() {
     },
   });
 
-  const updateVisibilityMutation = useMutation({
-    mutationFn: (visibility: string) =>
+  const updateVisibilityMutation = useMutation({    mutationFn: (visibility: string) =>
       kbSpacesApi.update(workspaceId!, spaceId, { visibility } as any),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['kb-space', workspaceId, spaceId] });
@@ -71,6 +70,21 @@ export default function SpaceDetailPage() {
       deleteSpaceMutation.mutate();
     }
   }, [deleteSpaceMutation, t]);
+
+  // 删除单篇文档（后端为软删，且级联删除其下子文档）；确认弹窗在 PageTree 内
+  const deletePageMutation = useMutation({
+    mutationFn: (pageId: string) => kbPagesApi.remove(workspaceId!, pageId),
+    onSuccess: (_res, pageId) => {
+      queryClient.invalidateQueries({ queryKey: ['kb-pages-tree', workspaceId, spaceId] });
+      queryClient.removeQueries({ queryKey: ['kb-page', workspaceId, pageId] });
+      setSelectedPageId((current) => (current === pageId ? null : current));
+    },
+  });
+
+  const handleDeletePage = useCallback(
+    (pageId: string) => deletePageMutation.mutate(pageId),
+    [deletePageMutation],
+  );
 
   const handleVisibilityChange = (v: string) => updateVisibilityMutation.mutate(v);
 
@@ -96,6 +110,7 @@ export default function SpaceDetailPage() {
                 pages={pages}
                 selectedPageId={selectedPageId}
                 onNewPage={() => router.push(`/kb/${spaceId}/new`)}
+                onDeletePage={handleDeletePage}
                 onDeleteSpace={handleDeleteSpace}
                 visibility={space?.visibility}
                 onVisibilityChange={handleVisibilityChange}
@@ -113,6 +128,7 @@ export default function SpaceDetailPage() {
           pages={pages}
           selectedPageId={selectedPageId}
           onNewPage={() => router.push(`/kb/${spaceId}/new`)}
+          onDeletePage={handleDeletePage}
           onDeleteSpace={handleDeleteSpace}
           visibility={space?.visibility}
           onVisibilityChange={handleVisibilityChange}
@@ -191,6 +207,19 @@ export default function SpaceDetailPage() {
               >
                 <Pencil className="mr-1.5 h-3.5 w-3.5" />
                 {c('edit')}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-destructive hover:text-destructive"
+                onClick={() => {
+                  if (window.confirm(t('deletePageConfirm', { title: selectedPage.title }))) {
+                    handleDeletePage(selectedPage.id);
+                  }
+                }}
+              >
+                <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                {t('deletePage')}
               </Button>
             </div>
 

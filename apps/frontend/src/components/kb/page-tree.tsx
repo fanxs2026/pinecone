@@ -45,23 +45,26 @@ function TreeItem({
   node,
   selectedId,
   onSelect,
+  onDelete,
   depth,
 }: {
   node: TreeNode;
   selectedId: string | null;
   onSelect: (id: string) => void;
+  onDelete?: (id: string, title: string) => void;
   depth: number;
 }) {
   const [expanded, setExpanded] = useState(true);
   const isSelected = selectedId === node.id;
   const hasChildren = (node._count?.children ?? 0) > 0;
   const tStatus = useTranslations('status');
+  const t = useTranslations('kb');
 
   return (
     <div>
       <button
         onClick={() => onSelect(node.id)}
-        className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors ${
+        className={`group/item flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors ${
           isSelected
             ? 'bg-primary/10 font-medium text-primary'
             : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
@@ -82,17 +85,42 @@ function TreeItem({
           <FileText className="h-3.5 w-3.5 shrink-0" />
         )}
         <span className="truncate">{node.title}</span>
-        {node.status === 'draft' && (
-          <span className="ml-auto shrink-0 rounded bg-yellow-100 px-1.5 py-0.5 text-[10px] text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300">
-            {tStatus('KB_DRAFT')}
-          </span>
-        )}
+        <span className="ml-auto flex shrink-0 items-center gap-1">
+          {node.status === 'draft' && (
+            <span className="shrink-0 rounded bg-yellow-100 px-1.5 py-0.5 text-[10px] text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300">
+              {tStatus('KB_DRAFT')}
+            </span>
+          )}
+          {onDelete && (
+            <span
+              role="button"
+              tabIndex={0}
+              title={t('deletePage')}
+              onClick={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onDelete(node.id, node.title);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  onDelete(node.id, node.title);
+                }
+              }}
+              className="rounded p-0.5 text-muted-foreground/70 transition-opacity hover:bg-accent hover:text-destructive md:opacity-0 md:group-hover/item:opacity-100"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </span>
+          )}
+        </span>
       </button>
       {expanded && hasChildren && (
         <ExpandableChildren
           pages={node.children as TreeNode[]}
           selectedId={selectedId}
           onSelect={onSelect}
+          onDelete={onDelete}
           depth={depth + 1}
         />
       )}
@@ -104,21 +132,31 @@ function ExpandableChildren({
   pages,
   selectedId,
   onSelect,
+  onDelete,
   depth,
 }: {
   pages: TreeNode[];
   selectedId: string | null;
   onSelect: (id: string) => void;
+  onDelete?: (id: string, title: string) => void;
   depth: number;
 }) {
   return (
     <>
       {pages.map((child) => (
-        <TreeItem key={child.id} node={child} selectedId={selectedId} onSelect={onSelect} depth={depth} />
+        <TreeItem
+          key={child.id}
+          node={child}
+          selectedId={selectedId}
+          onSelect={onSelect}
+          onDelete={onDelete}
+          depth={depth}
+        />
       ))}
     </>
   );
 }
+
 
 interface PageTreeProps {
   spaceId: string;
@@ -126,17 +164,25 @@ interface PageTreeProps {
   pages: KbPageTreeNode[];
   selectedPageId: string | null;
   onNewPage?: () => void;
+  /** 删除单篇文档（含其子文档）。确认弹窗由本组件负责，回调只执行删除。 */
+  onDeletePage?: (id: string) => void;
   onDeleteSpace?: () => void;
   visibility?: string;
   onVisibilityChange?: (v: string) => void;
 }
 
-export function PageTree({ spaceId, workspaceId, pages, selectedPageId, onNewPage, onDeleteSpace, visibility, onVisibilityChange }: PageTreeProps) {
+export function PageTree({ spaceId, workspaceId, pages, selectedPageId, onNewPage, onDeletePage, onDeleteSpace, visibility, onVisibilityChange }: PageTreeProps) {
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
   const t = useTranslations('kb');
 
   const tree = useMemo(() => buildTree(pages), [pages]);
+
+  const handleDeletePage = onDeletePage
+    ? (id: string, title: string) => {
+        if (window.confirm(t('deletePageConfirm', { title }))) onDeletePage(id);
+      }
+    : undefined;
 
   if (collapsed) {
     return (
@@ -210,6 +256,7 @@ export function PageTree({ spaceId, workspaceId, pages, selectedPageId, onNewPag
               node={node}
               selectedId={selectedPageId}
               onSelect={(id) => router.push(`/kb/${spaceId}/${id}`)}
+              onDelete={handleDeletePage}
               depth={0}
             />
           ))
