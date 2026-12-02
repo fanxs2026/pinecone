@@ -10,8 +10,9 @@ import { TelemetryService } from './telemetry.service';
 export class TelemetryModule implements OnModuleInit {
   constructor(private telemetryService: TelemetryService) {}
 
-  async onModuleInit() {
-    // 启动任务：更新检查（方案 B）。仅在配置了 UPDATE_CHECK_ENDPOINT 时生效。
-    await this.telemetryService.runStartupTasks();
+  onModuleInit() {
+    // 不阻塞启动：离线/内网环境下这次请求最多等 3s 超时，不能拖慢服务启动。
+    // 失败静默（只打一条 warn），不影响任何功能。
+    void this.telemetryService.runStartupTasks();
   }
 }

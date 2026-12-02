@@ -49,6 +49,25 @@ const API_URL = getArg('api-url', 'http://localhost:3000/api');
 // per-customer material and is delivered separately by scripts/license-issue.js
 // (dist/licenses/<id>.env). The package always ships an empty PINE_LICENSE_KEY.
 const VERSION = getArg('version', require(path.join(ROOT, 'package.json')).version || '0.0.0');
+// Version manifest knobs for the client-facing update check.
+// The manifest itself is emitted to dist/version.json so it can be dropped
+// straight onto an object storage bucket (see writeVersionManifest).
+const CHANGELOG_ARG = getArg('changelog', '');
+const MIN_VERSION = getArg('min-version', '1.0.0');
+// The client-facing update check reads version.json from the public repo. If the
+// package version and that manifest disagree, shipped instances will keep being
+// told a stale "latest" — warn loudly instead of publishing something wrong.
+try {
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8'));
+  if (manifest.latest !== VERSION) {
+    console.warn(
+      '[warn] version.json latest=' + manifest.latest + ' but package --version=' + VERSION +
+      ' — update version.json before publishing, or clients will not see this release.',
+    );
+  }
+} catch {
+  console.warn('[warn] version.json missing or invalid — the update check will report "unavailable".');
+}
 // Platform suffix is derived from the actual build host, never hardcoded: the
 // package carries the host's node.exe, so the name must state what it really is.
 const PLATFORM = process.platform === 'win32' ? 'win' : process.platform;
@@ -629,6 +648,13 @@ function writeEnv() {
     '# --- redis is OPTIONAL: leave blank to use in-memory fallback (single instance) ---',
     'REDIS_URL=',
     '',
+    '# --- update check: reads a public JSON manifest, sends nothing ---',
+    '# The client only GETs this file; no instance id or usage data is transmitted.',
+    '# Override UPDATE_MANIFEST_URL to point at your own mirror.',
+    'APP_VERSION=' + VERSION,
+    'UPDATE_MANIFEST_URL=https://cdn.jsdelivr.net/gh/fanxs2026/pinecone@main/version.json',
+    'DISABLE_UPDATE_CHECK=false',
+    '',
     '# --- storage ---',
     'KB_COLLAB_PERSIST_DIR=./data/kb-collab',
     '',
@@ -879,6 +905,8 @@ function buildReadme() {
     '  - Knowledge-base collaboration data lives in data\\kb-collab\\',
     '  - .env is the only place to change settings; restart after editing',
     '  - To upgrade: stop, replace the program files, keep .env uploads\\ and data\\',
+    '  - Network: reads a public version manifest once at startup (GET only, nothing is uploaded).',
+    '    Set DISABLE_UPDATE_CHECK=true to turn it off, or point UPDATE_MANIFEST_URL at your own mirror.',
     '',
   ].join('\r\n');
 }
@@ -1005,6 +1033,8 @@ function buildReadmeZh() {
     '  - 知识库协同数据在 data\\kb-collab\\',
     '  - 所有配置只在 .env 里改，改完需重启',
     '  - 升级：先停止，替换程序文件，保留 .env、uploads\\ 和 data\\',
+    '  - 联网：启动时读取一次公开的版本清单（只 GET，不上传任何数据）。',
+    '    不想联网就把 DISABLE_UPDATE_CHECK 改成 true；想用自己的镜像就改 UPDATE_MANIFEST_URL。',
     '',
   ].join('\r\n');
 }
@@ -1305,6 +1335,36 @@ function stampVersion() {
   log('version stamped:', VERSION);
 }
 
+/**
+ * 产出可直接上传对象存储的版本清单（客户端的更新检查读它）。
+ * 落在 dist/version.json，与 zip 同级 —— 发版时把这一个文件拖上去即可。
+ *
+ * 用法：
+ *   node scripts/pack-portable.js --version=1.0.5 --changelog="修了什么"
+ *   -> dist/version.json { latest, minVersion, releasedAt, changelog }
+ *
+ * 默认镜像读的是仓库根 version.json，两边不一致时客户端看到的还是旧版本，
+ * 所以这里显式提醒同步（早期校验已在 VERSION 解析时打过一次 warn）。
+ */
+function writeVersionManifest() {
+  const manifest = {
+    latest: VERSION,
+    minVersion: MIN_VERSION,
+    releasedAt: new Date().toISOString().slice(0, 10),
+    changelog: CHANGELOG_ARG || 'Pinecone ' + VERSION,
+  };
+  const out = path.join(DIST, 'version.json');
+  ensureDir(DIST);
+  fs.writeFileSync(out, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+
+  log('version manifest ->', path.relative(ROOT, out), '(upload this to your object storage)');
+  if (!CHANGELOG_ARG) {
+    log('NOTE: no --changelog given; the manifest says "Pinecone ' + VERSION + '". Edit it before uploading to show release notes.');
+  }
+  log('NOTE: keep the repo-root version.json in sync (default mirrors serve that copy).');
+  return out;
+}
+
 function zipIt() {
   const out = path.join(STAGE_ROOT, PKG_NAME + '.zip');
   const py = ['python', 'python3', 'py'].find((c) => {
@@ -1326,6 +1386,13 @@ function zipIt() {
 
 (function main() {
   log('version', VERSION, '| edition', EDITION, '| api', API_URL);
+
+  // --manifest-only：只重新生成 dist/version.json，不重新打包。
+  // 改了 changelog 想重发清单、或忘了带参数时用，避免等一次完整打包。
+  if (hasFlag('--manifest-only')) {
+    writeVersionManifest();
+    return;
+  }
 
   // --check-deps：只检查已存在的 stage 里关键依赖是否落后，不重新打包。
   // 配合 --stage=<dir> 可校验历史产物。
@@ -1448,6 +1515,9 @@ function zipIt() {
 
   // 版本注入：保证包内 package.json / VERSION.txt 与 zip 名、README 一致
   stampVersion();
+
+  // 更新检查用的版本清单：产出 dist/version.json，可直接拖到对象存储
+  writeVersionManifest();
 
   log('copied files:', copied, '| skipped:', skipped, '| dangling symlinks:', brokenLinks);
   const stageSize = sizeOf(STAGE);

@@ -440,19 +440,6 @@ CREATE TABLE public.installed_plugins (
 );
 
 
---
--- Name: instance_heartbeats; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.instance_heartbeats (
-    id uuid NOT NULL,
-    "instanceId" text NOT NULL,
-    version text,
-    edition text DEFAULT 'COMMUNITY'::text NOT NULL,
-    "lastSeenAt" timestamp(3) without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    "checkCount" integer DEFAULT 1 NOT NULL,
-    "createdAt" timestamp(3) without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
-);
 
 
 --
@@ -1001,18 +988,6 @@ CREATE TABLE public.teams (
 );
 
 
---
--- Name: telemetry_reports; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.telemetry_reports (
-    id uuid NOT NULL,
-    "instanceId" text NOT NULL,
-    edition text NOT NULL,
-    version text,
-    counts jsonb NOT NULL,
-    "reportedAt" timestamp(3) without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
-);
 
 
 --
@@ -1429,12 +1404,6 @@ ALTER TABLE ONLY public.installed_plugins
     ADD CONSTRAINT installed_plugins_pkey PRIMARY KEY (id);
 
 
---
--- Name: instance_heartbeats instance_heartbeats_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.instance_heartbeats
-    ADD CONSTRAINT instance_heartbeats_pkey PRIMARY KEY (id);
 
 
 --
@@ -1693,12 +1662,6 @@ ALTER TABLE ONLY public.teams
     ADD CONSTRAINT teams_pkey PRIMARY KEY (id);
 
 
---
--- Name: telemetry_reports telemetry_reports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.telemetry_reports
-    ADD CONSTRAINT telemetry_reports_pkey PRIMARY KEY (id);
 
 
 --
@@ -2051,18 +2014,6 @@ CREATE INDEX "installed_plugins_workspaceId_idx" ON public.installed_plugins USI
 CREATE UNIQUE INDEX "installed_plugins_workspaceId_pluginId_key" ON public.installed_plugins USING btree ("workspaceId", "pluginId");
 
 
---
--- Name: instance_heartbeats_instanceId_key; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX "instance_heartbeats_instanceId_key" ON public.instance_heartbeats USING btree ("instanceId");
-
-
---
--- Name: instance_heartbeats_lastSeenAt_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX "instance_heartbeats_lastSeenAt_idx" ON public.instance_heartbeats USING btree ("lastSeenAt");
 
 
 --
@@ -2457,18 +2408,6 @@ CREATE UNIQUE INDEX "team_members_teamId_userId_key" ON public.team_members USIN
 CREATE UNIQUE INDEX "teams_workspaceId_name_key" ON public.teams USING btree ("workspaceId", name);
 
 
---
--- Name: telemetry_reports_instanceId_reportedAt_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX "telemetry_reports_instanceId_reportedAt_idx" ON public.telemetry_reports USING btree ("instanceId", "reportedAt");
-
-
---
--- Name: telemetry_reports_reportedAt_idx; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX "telemetry_reports_reportedAt_idx" ON public.telemetry_reports USING btree ("reportedAt");
 
 
 --

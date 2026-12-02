@@ -1,70 +1,136 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { PrismaService } from '../../prisma/prisma.service';
-import { randomBytes } from 'crypto';
-import { existsSync, readFileSync, writeFileSync } from 'fs';
-import { join } from 'path';
 
 /**
- * 更新检查通道（方案 B）—— 社区版 + 企业版统一：
- * - 实例侧启动/每日调用 `GET /telemetry/updates/check` 换取最新版本信息
- * - 服务端顺带记录 instanceId/version/edition 心跳（`instanceHeartbeat` 走 upsert，
- *   每实例恒定一行，不会膨胀）
- * 匿名性：instanceId 随机生成并持久化，不含邮箱/用户名/任何实体标题。
+ * 版本清单：一个公开静态 JSON，客户端只读取、不上报任何数据。
+ * 形如 `{ "latest": "1.0.5", "minVersion": "1.0.0", "changelog": "...", "releasedAt": "..." }`
+ */
+export interface VersionManifest {
+  latest: string;
+  minVersion?: string;
+  changelog?: string;
+  releasedAt?: string;
+}
+
+/**
+ * 默认数据源候选：同一份 version.json 的多个镜像，并行请求、谁先成功用谁。
  *
- * 2026-11-28 精简（发布软件不提供厂商侧运营能力）：
- * - 移除平台级查询：`GET /telemetry/instances`、`GET /telemetry/summary`
- * - 下线接收端：`POST /telemetry/ping` —— 无消费方，且 telemetry_report 逐条 insert
- *   会无限增长，等于白送一个匿名写库入口
+ * 顺序按 2026-12-02 国内实测结果排（本机开加速器后测）：
+ * - raw.githubusercontent.com  1.2s 可达（最快）
+ * - fastly.jsdelivr.net        5.4s 可达（备用）
+ * - cdn.jsdelivr.net           ECONNRESET（主域名在国内常被重置，留作兜底）
+ * Gitee 镜像在仓库建好后可加回：https://gitee.com/<user>/<repo>/raw/main/version.json
+ *
+ * 注意：分支文件有 CDN 缓存（jsDelivr 约 12h），发布新版本后提示可能延迟，属预期。
+ */
+const DEFAULT_MANIFEST_URLS = [
+  'https://raw.githubusercontent.com/fanxs2026/pinecone/main/version.json',
+  'https://fastly.jsdelivr.net/gh/fanxs2026/pinecone@main/version.json',
+  'https://cdn.jsdelivr.net/gh/fanxs2026/pinecone@main/version.json',
+];
+
+/** 成功结果缓存 6 小时；失败只缓存 10 分钟（避免每次请求都打网络，又不会长期卡在失败态）。 */
+const MANIFEST_TTL_MS = 6 * 60 * 60 * 1000;
+const MANIFEST_FAIL_TTL_MS = 10 * 60 * 1000;
+const MANIFEST_TIMEOUT_MS = 3000;
+
+/**
+ * 更新检查（单向读取版本清单）。
+ *
+ * 设计取舍（2026-12-02）：
+ * - **不设接收端**：客户端只是 GET 一个公开 JSON，不携带 instanceId / 版本 / 版本类型，
+ *   服务端侧收不到任何东西 —— 性质和「查 npm 有没有新版本」一致，没有遥测争议。
+ * - **拿不到清单就不报新版本**：网络不通、内网、CDN 故障时一律 `updateAvailable: false`，
+ *   绝不回落到硬编码版本号（历史 bug：`|| '3.1.0'` 让所有实例都被告知有 3.1.0 可升级）。
+ * - **不阻塞启动**：模块初始化时 fire-and-forget，超时 3s 且失败静默。
+ * - **零数据库写入**：本实例不再记录任何心跳。
+ *
+ * 历史沿革：11-28 下线 `POST /telemetry/ping` 与平台级查询接口；12-02 删除
+ * `telemetry_reports` 与 `instance_heartbeats` 两张表（后者只写不读，无消费方）。
  */
 @Injectable()
 export class TelemetryService {
   private readonly logger = new Logger(TelemetryService.name);
-  private instanceId = '';
-
-  constructor(private prisma: PrismaService) {}
-
-  // ===== 方案 B：更新检查通道（社区版+企业版统一）=====
+  private manifestCache: { at: number; data: VersionManifest | null } | null = null;
 
   /**
-   * GET /updates/check —— 实例侧调用：
-   * 1) 顺带记录心跳（instanceId/version/edition/lastSeenAt）→ 活跃数据
-   * 2) 返回最新版本信息（客户感知为「检查更新」，受益者是他自己）
+   * GET /updates/check —— 实例侧调用，返回最新版本信息。
+   * 数据来自公开清单，不写库、不外发；旧客户端残留的查询参数会被忽略。
    */
-  async checkUpdate(query: { instanceId?: string; version?: string; edition?: string }) {
-    if (query.instanceId) {
-      const existing = await this.prisma.instanceHeartbeat.findUnique({
-        where: { instanceId: query.instanceId },
-      });
-      if (existing) {
-        await this.prisma.instanceHeartbeat.update({
-          where: { instanceId: query.instanceId },
-          data: {
-            version: query.version || existing.version,
-            edition: (query.edition || existing.edition).toUpperCase(),
-            lastSeenAt: new Date(),
-            checkCount: { increment: 1 },
-          },
-        });
-      } else {
-        await this.prisma.instanceHeartbeat.create({
-          data: {
-            instanceId: query.instanceId,
-            version: query.version || null,
-            edition: (query.edition || 'COMMUNITY').toUpperCase(),
-          },
-        });
-      }
+  async checkUpdate() {
+    const current = this.currentVersion();
+    const manifest = await this.fetchManifest();
+
+    return {
+      latest: manifest?.latest || current,
+      minVersion: manifest?.minVersion ?? null,
+      changelog: manifest?.changelog ?? '',
+      releasedAt: manifest?.releasedAt ?? null,
+      updateAvailable: manifest ? this.isNewer(manifest.latest, current) : false,
+      checkIntervalHours: 24,
+      source: manifest ? 'manifest' : 'unavailable',
+    };
+  }
+
+  /** 读取版本清单（带缓存）。任何失败都返回 null，调用方据此降级。 */
+  private async fetchManifest(): Promise<VersionManifest | null> {
+    const now = Date.now();
+    if (this.manifestCache) {
+      const ttl = this.manifestCache.data ? MANIFEST_TTL_MS : MANIFEST_FAIL_TTL_MS;
+      if (now - this.manifestCache.at < ttl) return this.manifestCache.data;
     }
 
-    // 最新版本：优先取配置，缺省用当前部署版本
-    const latest = process.env.UPDATE_LATEST_VERSION || '3.1.0';
-    const changelog = process.env.UPDATE_CHANGELOG || 'Check the release notes on the official site.';
+    let data: VersionManifest | null = null;
+    try {
+      data = await this.fetchFromSources();
+    } catch {
+      data = null;
+    }
+
+    this.manifestCache = { at: now, data };
+    if (!data) {
+      this.logger.warn('Version manifest unavailable — update check skipped (offline or blocked)');
+    }
+    return data;
+  }
+
+  /**
+   * 并行请求候选源，最先成功者胜出；全部失败则抛错。
+   * 配了 UPDATE_MANIFEST_URL 就只认它（自建镜像/内网源不被默认源污染）。
+   */
+  private async fetchFromSources(): Promise<VersionManifest> {
+    const custom = (process.env.UPDATE_MANIFEST_URL || '').trim();
+    const urls = custom ? [custom] : DEFAULT_MANIFEST_URLS;
+    return Promise.any(urls.map((u) => this.fetchOne(u)));
+  }
+
+  private async fetchOne(url: string): Promise<VersionManifest> {
+    const res = await fetch(url, {
+      headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(MANIFEST_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = this.normalizeManifest(await res.json());
+    if (!data) throw new Error('invalid manifest payload');
+    return data;
+  }
+
+  /** 校验清单结构；格式不对就当作不可用，避免把脏数据当成版本号。 */
+  private normalizeManifest(raw: unknown): VersionManifest | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const o = raw as Record<string, unknown>;
+    const latest = typeof o.latest === 'string' ? o.latest.trim() : '';
+    if (!/^\d+\.\d+\.\d+/.test(latest)) return null;
     return {
       latest,
-      changelog,
-      updateAvailable: query.version ? this.isNewer(latest, query.version) : false,
-      checkIntervalHours: 24,
+      minVersion: typeof o.minVersion === 'string' ? o.minVersion : undefined,
+      changelog: typeof o.changelog === 'string' ? o.changelog : undefined,
+      releasedAt: typeof o.releasedAt === 'string' ? o.releasedAt : undefined,
     };
+  }
+
+  /** 当前实例版本：打包时写入 APP_VERSION；开发环境未配置则为 0.0.0（不谎报）。 */
+  private currentVersion(): string {
+    return (process.env.APP_VERSION || '0.0.0').trim();
   }
 
   private isNewer(latest: string, current: string): boolean {
@@ -82,54 +148,22 @@ export class TelemetryService {
   // ===== 本实例侧：启动任务 =====
 
   /**
-   * 启动时调用：只做更新检查（方案 B）。
-   * 默认开启（除非 DISABLE_UPDATE_CHECK=true），向 UPDATE_CHECK_ENDPOINT 发送
-   * instanceId/version/edition，换取「有无新版本」；服务端顺带记录心跳。
-   *
-   * 2026-11-28 精简：原先还有一段「完整用量上报」（TELEMETRY_ENABLED +
-   * TELEMETRY_ENDPOINT → POST /telemetry/ping）。因发布软件不面向厂商运营，
-   * 接收端无消费方、且 telemetry_report 逐条 insert 会无限增长，已整体下线。
+   * 启动时调用：只做更新检查。
+   * 默认开启（DISABLE_UPDATE_CHECK=true 可关），读取公开版本清单，不发任何数据。
    */
   async runStartupTasks() {
     await this.updateCheckOnStartup();
   }
 
-  /** 方案 B：更新检查（默认开启，客户可 DISABLE_UPDATE_CHECK=true 关闭） */
   private async updateCheckOnStartup() {
     if (process.env.DISABLE_UPDATE_CHECK === 'true') return;
-    const endpoint = process.env.UPDATE_CHECK_ENDPOINT;
-    if (!endpoint) return;
 
-    const instanceId = this.getOrCreateInstanceId();
-    const version = process.env.APP_VERSION || 'dev';
-    const edition = (process.env.EDITION || 'COMMUNITY').toUpperCase();
-    try {
-      const url = `${endpoint.replace(/\/$/, '')}/telemetry/updates/check?instanceId=${instanceId}&version=${version}&edition=${edition}`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-      if (res.ok) {
-        const data: any = await res.json().catch(() => null);
-        if (data?.updateAvailable) {
-          this.logger.log(`Update available: ${data.latest} (current ${version})`);
-        }
-      }
-    } catch (err: any) {
-      this.logger.warn(`Update check failed: ${err?.message}`);
-    }
-  }
+    const current = this.currentVersion();
+    const manifest = await this.fetchManifest();
+    if (!manifest) return;
 
-  private getOrCreateInstanceId(): string {
-    if (this.instanceId) return this.instanceId;
-    const file = join(process.cwd(), '.telemetry-instance-id');
-    if (existsSync(file)) {
-      this.instanceId = readFileSync(file, 'utf8').trim();
-    } else {
-      this.instanceId = randomBytes(16).toString('hex');
-      try {
-        writeFileSync(file, this.instanceId, 'utf8');
-      } catch {
-        // 只读环境忽略
-      }
+    if (this.isNewer(manifest.latest, current)) {
+      this.logger.log(`Update available: ${manifest.latest} (current ${current})`);
     }
-    return this.instanceId;
   }
 }
