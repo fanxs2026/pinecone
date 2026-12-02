@@ -35,6 +35,12 @@ minimumReleaseAgeExclude:
 # - multer 被 @nestjs/platform-express 精确锁在 2.1.1（无 caret），升 2.2.0 只能 override；
 #   2.1→2.2 是 minor，上传接口需回归确认
 # - 不动 @node-saml/node-saml：SAML 属企业版功能，依赖保留
+#
+# 2026-12-02：cross-spawn 7.0.6 → 7.1.2
+#   GHSA-ghv9-86vm-4v8m（Windows 下 spawn .bat/.cmd 命令注入，critical）。
+#   传递路径：@prisma/client > prisma > @prisma/dev > foreground-child > cross-spawn，
+#   上游尚未放宽范围，只能 override。7.0.6 → 7.1.2 同为 7.x，API 无变化；
+#   不选 8.0.0（major，要求 Node 20+ 且行为有变）。
 overrides:
   socket.io-parser: '4.2.7'
   brace-expansion: '1.1.21'
@@ -55,3 +61,4 @@ overrides:
   engine.io: '6.6.10'
   multer: '2.5.0'
   '@xmldom/xmldom': '0.8.15'
+  cross-spawn: '7.1.2'
