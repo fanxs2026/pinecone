@@ -58,7 +58,24 @@ overrides:
   prosemirror-view: '1.42.3'
   body-parser: '2.4.0'
   qs: '6.17.1'
-  engine.io: '6.6.10'
+  engine.io: '6.6.12'
+  # 2026-12-03 安全审计：ws 两条线都在 advisory 内（pong 无界响应 → 内存耗尽 DoS）
+  #   8.x 线（socket.io / engine.io / socket.io-adapter / 后端直依赖）→ 8.23.0
+  #   6.x 线（y-websocket 老版本仍锁 ^6）→ 6.2.7
+  # 按大版本分别钉，避免把 y-websocket 硬拽到 8.x（API 有变）。
+  'ws@^8': '8.23.0'
+  'ws@^6': '6.2.7'
   multer: '2.5.0'
   '@xmldom/xmldom': '0.8.15'
   cross-spawn: '7.1.2'
+  # 2026-12-03 安全审计（devDependencies，不进产物但影响开发机/CI）：
+  #   tinypool <=2.1.0 原型污染 → RCE（vitest 传递）→ 2.1.2
+  #   handlebars <=4.7.9 AST 类型混淆 → JS 注入（ts-jest 传递）→ 4.7.10
+  tinypool: '2.1.2'
+  handlebars: '4.7.10'
+  # effect <=3.22.0 Schema.TemplateLiteral ReDoS（@prisma/config 传递）→ 3.22.1
+  effect: '3.22.1'
+  # 前端构建链（devDeps）：postcss 源映射路径穿越 / nanoid 生成器死循环 / vite launch-editor 绕过
+  postcss: '8.5.18'
+  nanoid: '3.3.18'
+  vite: '7.3.7'

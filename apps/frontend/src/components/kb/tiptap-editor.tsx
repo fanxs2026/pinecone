@@ -57,8 +57,8 @@ interface TiptapEditorProps {
   className?: string;
   /** 输出格式：'json'（KB 默认）| 'html'（评论富文本） */
   outputFormat?: 'json' | 'html';
-  /** G1 P2-C 实时协同：传入则启用 Yjs（wss://HOST:3002/kb-collab?docName=<pageId>；鉴权走 httpOnly cookie） */
-  collab?: { pageId: string; token?: string };
+  /** G1 P2-C 实时协同：传入则启用 Yjs（wss://HOST:3002/kb-collab?docName=<pageId>；鉴权只走 httpOnly cookie） */
+  collab?: { pageId: string };
 }
 
 const FONT_COLORS = ['#000000','#434343','#666666','#999999','#b7b7b7','#cccccc',
@@ -337,8 +337,8 @@ export function TiptapEditor({
       wsUrl,
       collab.pageId,
       ydoc,
-      // 鉴权默认走 httpOnly cookie（同站 ws 握手自动携带）；显式 token 时也支持
-      ...(collab.token ? [{ params: { token: collab.token } }] : []),
+      // 鉴权只走 httpOnly cookie（同站 ws 握手自动携带）。
+      // P2-7（2026-12-03）：不再支持 ?token= 传 JWT —— 会进访问日志/反代日志。
     );
     collabRef.current = { ydoc, provider };
   }

@@ -55,7 +55,7 @@ Pinecone/
 |---------|------|
 | `pnpm --filter frontend dev` | `next dev` (port 5173) |
 | `pnpm --filter frontend build` | `next build` |
-| `pnpm --filter frontend lint` | `next lint` |
+| `pnpm --filter frontend lint` | `eslint .`（flat config，`eslint.config.mjs`） |
 | `pnpm --filter frontend typecheck` | `tsc --noEmit` |
 
 ## Setup (local dev)
@@ -131,7 +131,7 @@ Auth, Workspaces, Ideas, Releases, Features, Stories, Supports, Workflows, TimeT
 - UI: shadcn-style components in `components/ui/` (button, card, input, avatar, badge, label, skeleton)
 - Realtime: Socket.IO client (`hooks/use-realtime.ts`)
 - DnD: `@dnd-kit` (sortable features/stories)
-- Only built-in Next.js lint (`next lint`) — no ESLint config file found
+- Lint = ESLint 9 flat config（`eslint.config.mjs`，extends `eslint-config-next/core-web-vitals`）。Next 16 已移除 `next lint`，不要再用。忽略 `.next/` 与 **`.next-dev/`**（dev 模式 Turbopack 产物，误入会导致 20+ 条假 error）
 - Tag auto-suggest: `GET /workspaces/:wsId/tags` returns all unique tags across Idea/Feature/Support
 - File uploads stored on disk under `uploads/`, served statically at `/uploads/` via Express
 - Log work (time entry) available on all entity detail pages via `LogWorkDialog` component

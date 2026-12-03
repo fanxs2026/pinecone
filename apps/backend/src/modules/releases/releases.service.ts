@@ -76,20 +76,46 @@ export class ReleasesService {
     // Sort by version ascending (localeCompare with numeric)
     releases.sort((a, b) => (a.version || '').localeCompare(b.version || '', undefined, { numeric: true }) || new Date(a.startDate ?? 0).getTime() - new Date(b.startDate ?? 0).getTime());
 
-    const items = await Promise.all(releases.map(async (release) => {
-      const storyAgg = await this.prisma.story.aggregate({
-        where: {
-          feature: { releaseId: release.id },
-        },
-        _count: true,
-        _sum: { storyPoints: true },
-      });
+    // P2-4（2026-12-03 性能审查）：原实现每个 release 单独跑一次 aggregate —— 列表页 N+1。
+    // 改为两次批量查询：本页 release 的所有 feature → 按 featureId 分组统计 story，
+    // 再在内存里按 release 汇总。语义与原实现保持一致（不额外加软删除过滤，页面数字不变）。
+    const releaseIds = releases.map((r) => r.id);
+    const releaseFeatures = releaseIds.length
+      ? await this.prisma.feature.findMany({
+          where: { releaseId: { in: releaseIds } },
+          select: { id: true, releaseId: true },
+        })
+      : [];
+    const featureIds = releaseFeatures.map((f) => f.id);
+    const storyGroups = featureIds.length
+      ? await this.prisma.story.groupBy({
+          by: ['featureId'],
+          where: { featureId: { in: featureIds } },
+          _count: { _all: true },
+          _sum: { storyPoints: true },
+        })
+      : [];
+
+    const statByFeature = new Map(storyGroups.map((g) => [g.featureId, g]));
+    const aggByRelease = new Map<string, { count: number; points: number }>();
+    for (const f of releaseFeatures) {
+      const releaseId = f.releaseId;
+      if (!releaseId) continue;
+      const g = statByFeature.get(f.id);
+      const acc = aggByRelease.get(releaseId) ?? { count: 0, points: 0 };
+      acc.count += g?._count._all ?? 0;
+      acc.points += g?._sum.storyPoints ?? 0;
+      aggByRelease.set(releaseId, acc);
+    }
+
+    const items = releases.map((release) => {
+      const agg = aggByRelease.get(release.id) ?? { count: 0, points: 0 };
       return {
         ...release,
-        storyCount: storyAgg._count,
-        totalStoryPoints: storyAgg._sum.storyPoints || 0,
+        storyCount: agg.count,
+        totalStoryPoints: agg.points,
       };
-    }));
+    });
 
     return { items, total, skip, take };
   }

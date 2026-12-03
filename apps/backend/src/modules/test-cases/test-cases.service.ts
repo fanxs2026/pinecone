@@ -186,7 +186,7 @@ export class TestCasesService {
   async markRun(workspaceId: string, testCaseId: string, dto: MarkTestRunDto, userId: string) {
     const testCase = await this.findOne(workspaceId, testCaseId);
 
-    let releaseId = dto.releaseId ?? testCase.releaseId ?? null;
+    const releaseId = dto.releaseId ?? testCase.releaseId ?? null;
     if (releaseId) {
       const release = await this.prisma.release.findFirst({
         where: { id: releaseId, workspaceId },

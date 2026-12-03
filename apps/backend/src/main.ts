@@ -39,6 +39,9 @@ async function bootstrap() {
     rawBody: true,
   });
 
+  // P2-2（2026-12-03 安全审计）：关闭 X-Powered-By，避免指纹泄露（Express 默认会带）。
+  app.disable('x-powered-by');
+
   // F-3 修复（2026-08-19 上线前全检）：反代后按真实客户端 IP 限流。
   // 默认信任 loopback（本机 nginx/反代）；生产若用独立 LB 请设 TRUST_PROXY=<LB IP 或 true>。
   // Express trust proxy 支持 'loopback' | 'true' | 跳数 | IP/子网 | 数组（见 Express 文档）。
@@ -117,6 +120,15 @@ async function bootstrap() {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
+    // P2-3（2026-12-03 安全审计）：CSP。后端只吐 JSON，页面资源一律不需要，
+    // 用最严的 default-src 'none' 兜住「API 域被当页面用」的场景。
+    // Swagger UI（/api/docs）依赖内联脚本/样式与 data: 字体，单独豁免，否则文档打不开。
+    if (!req.path.startsWith('/api/docs')) {
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      );
+    }
     // P2-18 修复：HTTPS 下启用 HSTS（生产走 TLS）
     if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');

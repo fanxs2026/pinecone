@@ -149,9 +149,11 @@ export class KbCollabService implements OnModuleInit, OnModuleDestroy {
     // 显式 https server 时需手动 listen（WebSocketServer({ server }) 不监听端口）
     if (hasTls && server) server.listen(port);
     this.wss.on('connection', (conn, req) => {
-      // 鉴权：query token（显式）或 httpOnly cookie pinecone-access（同站 ws 握手自动携带，M-01 后主通道）
+      // 鉴权：只认 httpOnly cookie `pinecone-access`（同站 ws 握手自动携带）。
+      // P2-7（2026-12-03 安全审计）：移除 `?token=` 查询参数通道——JWT 落在 URL 里会进
+      // 访问日志 / 反代日志 / Referer，等于把长有效期凭据写到磁盘上。前端已不再传。
+      const token = extractCookie(req.headers.cookie, 'pinecone-access');
       const url = new URL(req.url || '/', 'http://localhost');
-      const token = url.searchParams.get('token') || extractCookie(req.headers.cookie, 'pinecone-access');
       const docName = url.searchParams.get('docName');
       if (!docName) {
         conn.close(4000, 'missing docName');

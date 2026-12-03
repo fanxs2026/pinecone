@@ -254,10 +254,13 @@ describe('Key journeys (e2e)', () => {
     }
     const adminAuth = { Authorization: `Bearer ${adminToken}` };
 
-    // 初始未配置
+    // 初始态：DB 里没有配置。此时 hasPass 只可能来自 env 兜底
+    // （开发机 .env 常见 EMAIL_PASS，CI 没有）——不能写死 false，否则本机必红。
+    // 断言改为「来源一致性」：source 非 db，且 hasPass 严格等于 source==='env'。
     const get0 = await request(server).get('/api/admin/settings/smtp').set(adminAuth);
     expect(get0.status).toBe(200);
-    expect(get0.body.hasPass).toBe(false);
+    expect(get0.body.source).not.toBe('db');
+    expect(get0.body.hasPass).toBe(get0.body.source === 'env');
 
     // 保存（含授权码）
     const put = await request(server)
