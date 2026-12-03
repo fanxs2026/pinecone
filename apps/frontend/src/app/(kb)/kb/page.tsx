@@ -77,7 +77,7 @@ export default function KbHomePage() {
   if (!wsReady || isLoading || (autoCreate.isPending && spaces.length === 0)) {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-center">
-        <FolderOpen className="mb-4 h-12 w-12 animate-pulse text-muted-foreground/40" />
+        <FolderOpen className="mb-4 h-12 w-12 animate-pulse text-muted-foreground/50" />
         <p className="text-muted-foreground">{t('loading')}</p>
       </div>
     );
@@ -95,7 +95,7 @@ export default function KbHomePage() {
   if (spaces.length === 0 && autoCreate.isError) {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-center">
-        <FolderOpen className="mb-4 h-10 w-10 text-muted-foreground/40" />
+        <FolderOpen className="mb-4 h-10 w-10 text-muted-foreground/50" />
         <p className="text-destructive">{t('createSpaceFailed')}</p>
         {createErrorText && (
           <p className="mt-2 max-w-md text-xs text-muted-foreground">{createErrorText}</p>
@@ -112,7 +112,7 @@ export default function KbHomePage() {
   if (spaces.length > 1) {
     return (
       <div className="flex flex-col items-center py-16 text-center">
-        <FolderOpen className="mb-4 h-10 w-10 text-muted-foreground/40" />
+        <FolderOpen className="mb-4 h-10 w-10 text-muted-foreground/50" />
         <h2 className="mb-1 text-lg font-semibold">{t('selectSpace')}</h2>
         <p className="mb-6 text-sm text-muted-foreground">{t('selectSpaceHint')}</p>
         <div className="flex flex-col gap-2">
@@ -134,7 +134,7 @@ export default function KbHomePage() {
   // spaces === 1 由 effect 跳转；0 且无错误为瞬时态
   return (
     <div className="flex flex-col items-center justify-center py-20 text-center">
-      <FolderOpen className="mb-4 h-12 w-12 animate-pulse text-muted-foreground/40" />
+      <FolderOpen className="mb-4 h-12 w-12 animate-pulse text-muted-foreground/50" />
       <p className="text-muted-foreground">{t('loading')}</p>
     </div>
   );

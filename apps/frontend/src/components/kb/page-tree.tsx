@@ -87,7 +87,12 @@ function TreeItem({
         <span className="truncate">{node.title}</span>
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {node.status === 'draft' && (
-            <span className="shrink-0 rounded bg-yellow-100 px-1.5 py-0.5 text-[10px] text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300">
+            // 2026-12-03：原先 bg-yellow-100 贴在侧栏 #eef1f5 上，对比度仅 1.05（边缘不可见）。
+            // 改为 amber-600 描边 + amber-100 底 + amber-900 字：描边对侧栏 2.8:1、文字 8.2:1。
+            <span
+              className="shrink-0 rounded border border-amber-700 bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium leading-tight text-amber-900 dark:border-amber-400 dark:bg-amber-900/40 dark:text-amber-200"
+              title={tStatus('KB_DRAFT')}
+            >
               {tStatus('KB_DRAFT')}
             </span>
           )}
@@ -108,7 +113,7 @@ function TreeItem({
                   onDelete(node.id, node.title);
                 }
               }}
-              className="rounded p-0.5 text-muted-foreground/70 transition-opacity hover:bg-accent hover:text-destructive md:opacity-0 md:group-hover/item:opacity-100"
+              className="rounded p-0.5 text-muted-foreground transition-opacity hover:bg-accent hover:text-destructive md:opacity-0 md:group-hover/item:opacity-100"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </span>
@@ -210,7 +215,7 @@ export function PageTree({ spaceId, workspaceId, pages, selectedPageId, onNewPag
                 const next = visibility === 'everyone' ? 'member' : visibility === 'member' ? 'admin' : 'everyone';
                 onVisibilityChange(next);
               }}
-              className="flex cursor-pointer items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-accent"
+              className="flex cursor-pointer items-center gap-0.5 rounded border border-slate-500 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-500 dark:bg-slate-800 dark:text-slate-200"
               title={`${t('visibilityCurrent')}${visibility === 'everyone' ? t('visibilityEveryone') : visibility === 'member' ? t('visibilityMember') : t('visibilityAdmin')}${t('visibilityToggleHint')}`}
             >
               {visibility === 'everyone' ? <Globe className="h-3 w-3" /> : visibility === 'member' ? <Lock className="h-3 w-3" /> : <Shield className="h-3 w-3" />}

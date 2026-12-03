@@ -158,9 +158,9 @@ export default function SpaceDetailPage() {
         </div>
         {!selectedPageId ? (
           <div className="flex h-full flex-col items-center justify-center text-center">
-            <FileText className="mb-4 h-16 w-16 text-muted-foreground/20" />
+            <FileText className="mb-4 h-16 w-16 text-muted-foreground/35" />
             <h3 className="text-lg font-medium text-muted-foreground">{t('selectPage')}</h3>
-            <p className="mt-1 text-sm text-muted-foreground/60">
+            <p className="mt-1 text-sm text-muted-foreground">
               {t('selectPageHint')}
             </p>
           </div>
@@ -173,7 +173,16 @@ export default function SpaceDetailPage() {
                 <span>·</span>
                 <span>{formatDate(selectedPage.updatedAt)}</span>
                 <span>·</span>
-                <span className="rounded bg-muted px-1.5 py-0.5 text-xs">
+                {/* 2026-12-03：状态徽标补描边与状态色，原先 bg-muted 贴白底几乎看不出轮廓 */}
+                <span
+                  className={`rounded border px-1.5 py-0.5 text-xs font-medium ${
+                    selectedPage.status === 'published'
+                      ? 'border-green-600 bg-green-50 text-green-800'
+                      : selectedPage.status === 'draft'
+                        ? 'border-amber-700 bg-amber-100 text-amber-900'
+                        : 'border-slate-500 bg-slate-100 text-slate-700'
+                  }`}
+                >
                   {selectedPage.status === 'published'
                     ? tStatus('KB_PUBLISHED')
                     : selectedPage.status === 'draft'
@@ -186,12 +195,17 @@ export default function SpaceDetailPage() {
                   {selectedPage.tags.map((t: any) => (
                     <span
                       key={t.tag.id}
-                      className="rounded-full px-2 py-0.5 text-xs"
+                      className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium text-slate-700"
                       style={{
-                        backgroundColor: t.tag.color ? `${t.tag.color}20` : undefined,
-                        color: t.tag.color,
+                        borderColor: t.tag.color || '#94a3b8',
+                        backgroundColor: t.tag.color ? `${t.tag.color}1a` : undefined,
                       }}
                     >
+                      {/* 标签色只做色点/描边，文字固定深灰：用户选了浅色时文字仍然可读 */}
+                      <span
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ backgroundColor: t.tag.color || '#94a3b8' }}
+                      />
                       {t.tag.name}
                     </span>
                   ))}

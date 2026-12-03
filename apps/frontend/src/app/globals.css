@@ -1,5 +1,21 @@
 @import "tailwindcss";
 
+/* 2026-12-03：把 dark 变体从「跟随系统」改成「跟随 .dark 类」。
+   本项目只在浅色下运行（根布局从不加 .dark，CSS 变量也只有浅色一套），
+   但 Tailwind v4 默认的 dark: 是 @media (prefers-color-scheme: dark)。
+   结果：系统开了深色模式的用户，会命中 dark:bg-amber-900/40、dark:text-amber-200
+   这类变体，而主题变量仍是浅色 —— 出现"浅底 + 深色变体"的碎裂配色
+   （典型症状：知识库「草稿」徽标变成土棕色底 + 淡黄字，几乎看不清）。
+   改成 class 变体后，没有 .dark 就永不触发，全站配色与设计稿一致；
+   将来要支持深色主题时，给 <html> 加 .dark 即可。 */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* 原生控件（select / 滚动条 / 日期选择器）也固定浅色，
+   否则在系统深色模式下会被 UA 渲染成深灰，与浅色界面割裂。 */
+:root {
+  color-scheme: light;
+}
+
 /* Register shadcn-style semantic colors as Tailwind v4 theme tokens.
    Without this, utilities like bg-primary / bg-popover / text-foreground
    are NOT generated at all (they only appear as raw CSS vars). */

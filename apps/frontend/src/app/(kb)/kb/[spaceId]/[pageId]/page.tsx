@@ -451,10 +451,10 @@ export default function PageDetailPage() {
                     <button
                       key={r}
                       onClick={() => toggleRole(r)}
-                      className={`rounded-full px-2.5 py-0.5 text-xs transition-colors ${
+                      className={`rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors ${
                         editAllowedRoles.includes(r)
-                          ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300'
-                          : 'bg-black/5 text-muted-foreground'
+                          ? 'border-violet-600 bg-violet-50 text-violet-800 dark:border-violet-400 dark:bg-violet-900/40 dark:text-violet-200'
+                          : 'border-slate-400 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-600 dark:bg-transparent dark:text-slate-300'
                       }`}
                     >
                       {r}
@@ -485,15 +485,16 @@ export default function PageDetailPage() {
               <span>·</span>
               <span>v{page.version}</span>
               {page.visibility === 'PRIVATE' && (
-                <span className="flex items-center gap-1 rounded bg-violet-100 px-1.5 py-0.5 text-xs text-violet-700 dark:bg-violet-900/40 dark:text-violet-300" title={(page.allowedRoleIds ?? []).join(', ')}>
+                <span className="flex items-center gap-1 rounded border border-violet-600 bg-violet-50 px-1.5 py-0.5 text-xs font-medium text-violet-800 dark:border-violet-400 dark:bg-violet-900/40 dark:text-violet-200" title={(page.allowedRoleIds ?? []).join(', ')}>
                   <Lock className="h-3 w-3" /> {t('visPrivate')}
                 </span>
               )}
               {page.status && (
-                <span className={`rounded px-1.5 py-0.5 text-xs ${
+                // 2026-12-03：状态徽标补描边——原 bg-*-100 贴白底对比度仅 1.1，徽标轮廓不可见。
+                <span className={`rounded border px-1.5 py-0.5 text-xs font-medium ${
                   page.status === 'published'
-                    ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
-                    : 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-300'
+                    ? 'border-green-600 bg-green-50 text-green-800 dark:border-green-400 dark:bg-green-900/30 dark:text-green-200'
+                    : 'border-amber-700 bg-amber-100 text-amber-900 dark:border-amber-400 dark:bg-amber-900/40 dark:text-amber-200'
                 }`}>
                   {page.status === 'published'
                     ? tStatus('KB_PUBLISHED')
