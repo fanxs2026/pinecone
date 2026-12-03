@@ -1,0 +1,122 @@
+name: Release (Windows portable)
+
+# 发布 Windows 便携包并挂到 GitHub Release。
+#
+# - 触发：推送 v* tag（正式发布）或手动 workflow_dispatch（默认产出 draft release）
+# - 产物：dist/portable/pinecone-ce-portable-<ver>-<date>-win-x64.zip
+#         dist/version.json（客户端更新检查读取的公开清单）
+#         release/SHA256SUMS.txt
+# - 企业版（ee）不在本工作流构建：它需要私有 overlay 仓库（@ee 模块），公开仓库里没有。
+#   企业版包仍由脚本在私有环境执行 `node scripts/pack-portable.js --overlay=<path> --edition=ee`。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（不带 v；留空则取 package.json 的 version）'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-portable-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.10.0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Prisma generate
+        run: pnpm --filter backend exec prisma generate
+
+      - name: Build backend
+        run: pnpm --filter backend build
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${{ inputs.version }}" ]; then
+            V="${{ inputs.version }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            V="${GITHUB_REF#refs/tags/v}"
+          else
+            V="$(node -p "require('./package.json').version")"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: $V"
+
+      # 打包脚本自带三道门禁（产物新鲜度 / schema 一致性 / 前端清空 NEXT_PUBLIC_*），
+      # 任何一条不过会直接失败——不要用 --allow-stale 绕过。
+      - name: Pack portable (CE)
+        run: node scripts/pack-portable.js --build-frontend --version=${{ steps.ver.outputs.version }}
+
+      - name: Collect release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          cp dist/portable/*.zip release/
+          cp dist/version.json release/version.json
+          cd release
+          sha256sum *.zip version.json > SHA256SUMS.txt
+          ls -lh
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pinecone-ce-portable-${{ steps.ver.outputs.version }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          NOTES=$(cat <<'EOF'
+          Windows 便携包（社区版）：解压后先跑 `setup-db.bat` 初始化数据库，再双击 `start.bat` 启动。
+
+          - 环境：Windows 10/11 x64 + PostgreSQL 15+（内置 Node，无需 Docker / Node / Redis）
+          - 安装与升级步骤见包内 `README_zh_cn.txt` / `README.txt`，或仓库 README「1. Windows 便携版部署」
+          - `version.json` 是客户端更新检查读取的公开清单，可上传到自己的对象存储后用 `UPDATE_MANIFEST_URL` 指向
+          - `SHA256SUMS.txt` 用于校验下载完整性
+
+          > 企业版（ee）包需私有 overlay，不在本流水线构建。
+          EOF
+          )
+          TAG="${{ steps.ver.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — uploading assets with --clobber"
+            gh release upload "$TAG" release/* --clobber
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            gh release create "$TAG" release/* --title "$TAG" --notes "$NOTES"
+          else
+            gh release create "$TAG" release/* --title "$TAG (draft)" --notes "$NOTES" --draft
+          fi
