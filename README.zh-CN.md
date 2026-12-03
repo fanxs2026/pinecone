@@ -3,7 +3,7 @@
 > 中文版 README。英文主版请见 [README.md](./README.md)。
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0-green.svg)]()
+[![Version](https://img.shields.io/badge/version-1.0.5-green.svg)]()
 [![CI](https://img.shields.io/badge/CI-passing-brightgreen.svg)]()
 
 Pinecone 是一个面向企业的需求管理平台，覆盖**需求、特性、任务、支持单**的全生命周期管理，并延伸出完整的**产品发现层（客户反馈门户 / 投票 / 主题聚合 / 优先级评分 RICE·ICE）、测试闭环（用例 / 执行 / 计划 / CI 集成 / 手动走查）、开放平台（Webhook / CSV 导入 / 通用 CI 回写）、企业集成（SSO OIDC·SAML + SCIM 预配）、治理安全（审计 / 加密备份 / 回收站）与智能化体验（AI 能力 / PWA / 甘特 / 公开路线图叙事）**。AI 能力已开放到社区版，采用工作区级 BYO 配置（每个工作区填自己的模型端点与 Key）。
@@ -16,9 +16,9 @@ Pinecone 是一个面向企业的需求管理平台，覆盖**需求、特性、
 - [技术栈](#技术栈)
 - [架构](#架构)
 - [快速开始](#快速开始)
-  - [Docker 全栈部署（推荐）](#1-docker-全栈部署推荐)
-  - [离线 tar 包分发](#2-离线-tar-包分发)
-  - [本地开发（无 Docker）](#3-本地开发无-docker)
+  - [Windows 便携版部署（推荐）](#1-windows-便携版部署推荐)
+  - [Docker Compose 自建部署（可选）](#2-docker-compose-自建部署可选)
+  - [本地开发（从源码）](#3-本地开发从源码)
 - [环境变量](#环境变量)
 - [目录结构](#目录结构)
 - [常用命令](#常用命令)
@@ -109,7 +109,7 @@ Pinecone 主动发起的出站请求只有一条：更新检查，即 `GET` 一�
 | 前端 | Next.js 16（App Router）· Tailwind CSS 4 · next-intl · TanStack React Query · Zustand · dnd-kit |
 | 开放平台 | Webhook（HMAC + outbox + 内置投递循环）· CSV 解析 · SSO（OIDC PKCE + SAML 2.0）· SCIM 2.0 |
 | 智能化 | OpenAI 兼容 LLM（BYO Key）· PWA（Service Worker）· SVG 甘特（零依赖） |
-| 部署 | Docker Compose 全栈（postgres 18.4 + redis 7 + backend + frontend），支持离线 tar 分发 |
+| 部署 | **Windows 便携包**（内置 Node，需 PostgreSQL 15+，当前唯一官方发布物）· Docker Compose 自建（postgres 18.4 + redis 7 + backend + frontend，可选） |
 
 ---
 
@@ -145,11 +145,61 @@ Pinecone 主动发起的出站请求只有一条：更新检查，即 `GET` 一�
 
 ## 快速开始
 
-### 1. Docker 全栈部署（推荐）
+### 1. Windows 便携版部署（推荐）
+
+**当前唯一官方发布物**：`pinecone-ce-portable-<version>-win-x64.zip`（企业版为 `pinecone-ee-portable-<version>-win-x64.zip`）。解压即用——**内置 Node 运行时，不需要 Docker、不需要装 Node、不需要 Redis**，只需要一台能连上 PostgreSQL 的 Windows 机器。包的获取：GitHub **Releases** 页（推送 `v*` tag 由 `.github/workflows/release-portable.yml` 自动构建，产物含 zip、`version.json` 与 `SHA256SUMS.txt`）或随交付提供；需要本地构建时执行 `node scripts/pack-portable.js`。
+
+#### 环境要求
+
+| 项 | 要求 |
+|---|---|
+| 操作系统 | Windows 10 / 11 x64 |
+| 数据库 | PostgreSQL 15 或更高（本机或可达网络），初始化时需要超级用户密码 |
+| 其他 | 无。不需要 Docker / Node / Redis / 编译工具链 |
+
+#### 部署步骤
+
+1. 解压 zip 到目标目录（路径建议不含中文与空格，保持包内目录结构）。
+2. 双击 **`setup-db.bat`**（每台机器只需一次）：按提示输入 PostgreSQL 超级用户的用户名与密码 → 脚本创建角色、数据库与全部数据表，并把 `DATABASE_URL` 与两个数据库密码写进 `.env`。
+3. 双击 **`start.bat`**：在后台启动后端（3000）与前端（6173），等待就绪后自动打开浏览器。
+4. **注册第一个账号**——`FIRST_USER_BECOMES_ADMIN=true` 时，首个注册用户自动成为平台管理员。注册完成后把该值改为 `false` 并重启，避免后续注册者继承管理员权限；后续管理员邮箱写进 `REGISTRATION_ADMIN_EMAILS`（**必须单行、英文逗号分隔**）。
+5. **收紧注册（生产建议）**：把 `REGISTRATION_MODE` 从 `open` 改成 `whitelist`（仅白名单邮箱可注册）或 `invite`（需邀请码）。没有 `closed` 这个值——`whitelist` + 空白名单即等于谁都不能注册。改 `.env` 后必须重启后端。
+
+#### 目录、端口与配置
+
+| 路径 / 端口 | 说明 |
+|---|---|
+| `.env` | **唯一配置入口**，改完重启生效 |
+| `db/schema.sql` | 不用 `setup-db.bat` 手工建库时使用的建表脚本 |
+| `uploads/` | 上传的附件（备份时一并带走） |
+| `data/kb-collab/` | 知识库协同落盘数据 |
+| `logs/backend.log` · `logs/frontend.log` | 排错第一现场 |
+| `3000` | 后端 API（`/api`、`/api/docs`）；可在 `.env` 用 `BACKEND_PORT` 改 |
+| `6173` | Web 界面；局域网访问 `http://<本机IP>:6173`；可用 `FRONTEND_PORT` 改 |
+
+#### 升级、停止与离线
+
+- **停止**：双击 `stop.bat`（或直接关掉两个最小化窗口）。
+- **升级**：先 `stop.bat` → 用新包覆盖程序文件，**保留 `.env`、`uploads/`、`data/`** → 再 `start.bat`。
+- **联网行为**：启动时 `GET` 一次公开的 `version.json` 做更新检查，不上传任何数据；`DISABLE_UPDATE_CHECK=true` 可关闭，`UPDATE_MANIFEST_URL` 可指向自建镜像。
+- **对外网提供服务**：便携版以 HTTP 监听本机端口，暴露到公网请在前置 Nginx 终结 TLS（配置见下一节的「HTTPS（生产必读）」）。
+
+#### 常见问题
+
+| 现象 | 原因与处理 |
+|---|---|
+| `start.bat` 提示 `.env` 仍含 `CHANGE_ME` | 还没跑 `setup-db.bat`，或没改数据库密码 |
+| 后端日志报 `table ... does not exist` | 数据库未初始化：先跑 `setup-db.bat` |
+| 页面能打开但接口全 401 / 500 | 3000 端口被占用，或 `DATABASE_URL` 指向了错误的库 |
+| 局域网打不开 | 检查 Windows 防火墙是否放行 6173 |
+
+### 2. Docker Compose 自建部署（可选）
+
+> 仓库保留 Dockerfile 与 compose，供 Linux 服务器自托管或二次开发使用。**官方不发布 Docker 镜像包**，需要自行构建；若目标环境是 Windows 且不希望自建，请用第 1 节的便携版。气隙环境可用 `scripts/release-images.sh <version> ce|ee` 自行导出镜像 tar + 单文件发布 zip（构建机需能拉取基础镜像）。
 
 ```bash
-# 准备环境变量（参考 .env.example）
-cp .env.example .env.prod
+# 准备环境变量（生产模板在 docker/ 下）
+cp docker/.env.prod.example .env.prod
 # 编辑 .env.prod，至少设置：
 #   DB_PASSWORD / APP_DB_PASSWORD / JWT_ACCESS_SECRET / JWT_REFRESH_SECRET
 
@@ -165,9 +215,9 @@ curl http://localhost:3000/api/health
 
 - 前端：<http://localhost:6173>（可配置 `FRONTEND_PORT`）
 - 后端 API：<http://localhost:3000/api>（可配置 `BACKEND_PORT`）
-- ⚠️ 首次启动 postgres 容器执行 init 脚本（建库、建用户），表结构由 `prisma migrate deploy` 应用。
+- ⚠️ 首次启动 postgres 容器执行 init 脚本（建角色、建库），表结构由 `prisma migrate deploy` 应用。
 
-### HTTPS（企业部署必读）
+#### HTTPS（生产必读）
 
 生产环境应**始终启用 TLS**。两种方式：
 
@@ -207,27 +257,9 @@ HTTPS_KEY_PATH=/path/privkey.pem
 COOKIE_SECURE=true     # 必须与 https 同步开启
 ```
 
-> **⚠️ 启用 HTTPS 后三处必须一致**：(1) 前端 `NEXT_PUBLIC_API_URL=https://<域名>/api`；(2) 后端 `COOKIE_SECURE=true`；(3) `SSO_REDIRECT_BASE_URL` 使用 https 域名。任一处不一致会导致登录/SSO/WebSocket 失败。
+> **⚠️ 启用 HTTPS 后三处必须一致**：(1) 前端 `NEXT_PUBLIC_API_URL=https://<域名>/api`；(2) 后端 `COOKIE_SECURE=true`；(3) `SSO_REDIRECT_BASE_URL` 使用 https 域名。任一处不一致会导致登录 / SSO / WebSocket 失败。
 
-### 2. 离线 tar 包分发
-
-客户环境无需源码，直接分发 `pinecone-release-*.zip` 单包：
-
-```bash
-unzip pinecone-release-1.0.zip
-cd <包目录>
-docker load < pinecone-backend.tar
-docker load < pinecone-frontend.tar
-
-cd config
-cp .env.prod.example .env.prod
-# 编辑 .env.prod：DB 密码、JWT secrets、FRONTEND_URL / API_URL / WS_URL、REGISTRATION_ADMIN_EMAILS
-
-# 启动（不要加 --build，本包不含源码）
-docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
-```
-
-### 3. 本地开发（无 Docker）
+### 3. 本地开发（从源码）
 
 要求：Node.js ≥ 22.12（含 corepack）、pnpm 11（锁 `pnpm@11.10.0`）、PostgreSQL 18、Redis 7。
 
@@ -252,7 +284,7 @@ pnpm dev
 
 ## 环境变量
 
-关键变量（完整见 `.env.example` / `docker/.env.prod.example`）：
+关键变量（完整见 `.env.example` / `docker/.env.prod.example`；**便携版的 `.env` 由 `setup-db.bat` 自动生成**，模板为包内 `.env.example`）：
 
 | 变量 | 必填 | 说明 |
 |---|---|---|
@@ -262,7 +294,7 @@ pnpm dev
 | `JWT_ACCESS_SECRET` | 是 | ≥32 字符随机；过弱后端拒绝启动 |
 | `JWT_REFRESH_SECRET` | 是 | ≥32 字符随机 |
 | `FIELD_ENCRYPTION_SECRET` | 建议 | 可逆密文（SSO clientSecret / webhook secret）独立 AES-256-GCM 密钥 |
-| `REDIS_URL` | 是 | Redis 连接 |
+| `REDIS_URL` | 否 | 多实例共享状态（API Token 限流计数、WS 连接数）。未配置时自动回退内存实现，**单机便携版留空即可** |
 | `FRONTEND_URL` | 生产是 | 真实前端源（CORS + WebSocket 白名单） |
 | `API_URL` / `WS_URL` | 生产是 | 公网 API / WebSocket 基址 |
 | `COOKIE_SECURE` | 生产 | HTTPS 反代时设 `true` |
@@ -292,8 +324,12 @@ pinecone/
 │   ├── .env.prod.example
 │   └── postgres/           # init SQL（建角色/用户，不建表）
 ├── deliverables/           # 交付文档（用户手册 / SSO 指南 / 设计文档 / 部署 / 报告）
-├── scripts/                # 工具脚本（备份 / 解密 / 验证）
-├── docker-compose.prod.yml # 生产全栈
+├── scripts/                # 工具脚本（发布打包 / 备份 / 解密 / 验证）
+│   ├── pack-portable.js    # 构建 Windows 便携包 -> dist/portable/*.zip
+│   ├── smoke-portable.js   # 便携包冒烟（用包内 node 启动并健康检查）
+│   └── release-images.sh   # 自建 Docker 镜像离线包（可选）
+├── dist/                   # 构建产物（gitignored）：portable/*.zip、version.json
+├── docker-compose.prod.yml # 生产全栈（自建）
 ├── docker-compose.yml      # 本地开发基础设施（postgres + redis）
 ├── pnpm-workspace.yaml
 ├── turbo.json
@@ -327,6 +363,11 @@ pnpm --filter frontend dev       # next dev（端口 6173）
 pnpm --filter frontend build     # next build
 pnpm --filter frontend lint
 pnpm --filter frontend typecheck # tsc --noEmit
+
+# 发布打包
+node scripts/pack-portable.js                  # Windows 便携包（含内置 Node）-> dist/portable/*.zip
+node scripts/smoke-portable.js                 # 便携包冒烟：用包内 node 起服务并探活
+scripts/release-images.sh <version> ce         # 可选：自建 Docker 镜像离线包（Linux / 气隙环境）
 ```
 
 ---
@@ -348,8 +389,9 @@ pnpm --filter frontend typecheck # tsc --noEmit
 
 | 文档 | 说明 |
 |---|---|
-| [部署说明（英文）](deliverables/deployment-pinecone-EN.md) | Docker + 无 Docker 部署 |
-| [部署说明（中文）](deliverables/deployment-pinecone-CN.md) | 部署说明（Docker / 无 Docker） |
+| [部署说明（英文）](deliverables/deployment-pinecone-EN.md) | 三选一：Windows 便携包 / Docker Compose 自建 / 源码 |
+| [部署说明（中文）](deliverables/deployment-pinecone-CN.md) | 三选一：Windows 便携包 / Docker Compose 自建 / 源码 |
+| 便携版使用说明（随包） | 解压后的 `README_zh_cn.txt` / `README.txt`，含建库、启动、首个管理员、升级与排错 |
 | [企业 SSO 对接指南](deliverables/sso-enterprise-guide-1.0.0.md) | OIDC / SAML / SCIM IdP 配置速查 |
 
 > 终端用户操作手册随安装包交付（产品内「知识库」亦内置完整中文手册），不在本仓库内。

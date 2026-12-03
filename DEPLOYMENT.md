@@ -13,14 +13,66 @@
                                         └─────────────┘
 ```
 
-## Prerequisites
+## 部署方式选择
 
-- Docker & Docker Compose (for production)
-- Node.js 22+ (for local development)
-- pnpm 9+ (for local development)
-- PostgreSQL 18.4 (for local development without Docker)
+| 方式 | 适用场景 | 依赖 | 产物 |
+|---|---|---|---|
+| **Windows 便携包（推荐）** | 客户现场、Windows 单机或小团队 | Windows 10/11 x64 + PostgreSQL 15+ | `pinecone-{ce,ee}-portable-<version>-win-x64.zip`（内置 Node） |
+| Docker Compose（自建） | Linux 服务器、已有容器平台 | Docker + Docker Compose | 自行 `--build`；气隙环境用 `scripts/release-images.sh` 导出 |
+| 源码运行 | 开发与排障 | Node 22 + pnpm + PostgreSQL（Redis 可选） | 仓库源码 |
 
-## Quick Start (Production)
+> 官方**只发布 Windows 便携包**；Docker 镜像与离线 tar 属于自建产物，仓库提供脚本但不提供成品。
+
+## 便携版部署（Windows，推荐）
+
+适用于客户现场没有 Docker、也不希望装 Node 的环境。包内自带 `node\node.exe` 与前端 standalone 产物。
+
+### 1. 环境要求
+
+- Windows 10 / 11 x64
+- PostgreSQL 15 或更高（本机或可达网络），需要一次超级用户密码用于初始化
+- 无需 Docker / Node / Redis
+
+### 2. 首次部署
+
+```bat
+:: 1) 解压后双击（每台机器一次），输入 postgres 超级用户，创建角色/库/全部表并写 .env
+setup-db.bat
+
+:: 2) 启动后端(3000) + 前端(6173)，自动打开浏览器
+start.bat
+```
+
+- 首个注册账号在 `FIRST_USER_BECOMES_ADMIN=true` 时自动成为平台管理员；注册完改回 `false` 并重启。
+- 后续管理员写入 `REGISTRATION_ADMIN_EMAILS`（单行、英文逗号分隔）。
+- 注册模式：`REGISTRATION_MODE=open|whitelist|invite`（没有 `closed`；`whitelist` + 空白名单即无人可注册）。
+
+### 3. 目录与端口
+
+| 路径 / 端口 | 说明 |
+|---|---|
+| `.env` | 唯一配置入口，改完重启生效 |
+| `db/schema.sql` + `db/patches/` | 全新库建表脚本 + 已部署实例的增量补丁 |
+| `uploads/` / `data/kb-collab/` | 附件 / 知识库协同数据（备份必带） |
+| `logs/backend.log` / `logs/frontend.log` | 排错入口 |
+| 3000 | API（`/api`、`/api/docs`），`BACKEND_PORT` 可改 |
+| 6173 | Web，`FRONTEND_PORT` 可改；局域网 `http://<本机IP>:6173` |
+
+### 4. 升级与停止
+
+```bat
+stop.bat                     :: 停止
+:: 用新包覆盖程序文件，保留 .env / uploads/ / data/ 后：
+node bin\patch-db.js --check   :: 探测数据库缺什么（不改库）
+node bin\patch-db.js           :: 按顺序执行 db\patches\*.sql
+start.bat
+```
+
+> 完整操作说明（含首个管理员、更新检查、排错）见包内 `README_zh_cn.txt`，或仓库 README「1. Windows 便携版部署」。
+
+## 自建部署：Docker Compose（可选）
+
+> 仓库保留 Dockerfile 与 compose 方便 Linux 自托管；**官方不发布镜像包**，需自行构建。数据库表**不会**由容器自动创建（运行时镜像不含 prisma CLI），必须由外部执行 `prisma migrate deploy`，见下节第 3 步。
 
 ### 1. Configure environment
 

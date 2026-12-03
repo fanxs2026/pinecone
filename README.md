@@ -3,7 +3,7 @@
 > English is the primary language for this README. A Chinese version is available at [README.zh-CN.md](./README.zh-CN.md).
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0-green.svg)]()
+[![Version](https://img.shields.io/badge/version-1.0.5-green.svg)]()
 [![CI](https://img.shields.io/badge/CI-passing-brightgreen.svg)]()
 
 Pinecone is an enterprise requirements management platform covering the full lifecycle of **Ideas, Features, Stories and Support tickets**, extended with a complete **product discovery layer (feedback portal / voting / theme aggregation / RICE·ICE priority scoring), a testing loop (cases / runs / plans / CI / manual walkthrough), an open platform (Webhooks / CSV import / generic CI ingestion), enterprise integration (SSO OIDC·SAML + SCIM provisioning), governance & security (audit / encrypted backup / recycle bin), and smart experience (AI capabilities / PWA / Gantt / public roadmap narrative)**. AI is available in the Community edition with per-workspace BYO configuration (each workspace supplies its own model endpoint and key).
@@ -16,9 +16,9 @@ Pinecone is an enterprise requirements management platform covering the full lif
 - [Tech Stack](#tech-stack)
 - [Architecture](#architecture)
 - [Quick Start](#quick-start)
-  - [Docker Full-Stack (Recommended)](#1-docker-full-stack-recommended)
-  - [Offline tar Distribution](#2-offline-tar-distribution)
-  - [Local Development (No Docker)](#3-local-development-no-docker)
+  - [Windows Portable Package (Recommended)](#1-windows-portable-package-recommended)
+  - [Docker Compose (Self-Built, Optional)](#2-docker-compose-self-built-optional)
+  - [Local Development (from source)](#3-local-development-from-source)
 - [Environment Variables](#environment-variables)
 - [Project Structure](#project-structure)
 - [Scripts](#scripts)
@@ -109,7 +109,7 @@ Pinecone makes exactly one voluntary outbound request: the update check, a singl
 | Frontend | Next.js 16 (App Router) · Tailwind CSS 4 · next-intl · TanStack React Query · Zustand · dnd-kit |
 | Open Platform | Webhook (HMAC + outbox + built-in delivery loop) · CSV parsing · SSO (OIDC PKCE + SAML 2.0) · SCIM 2.0 |
 | Smart | OpenAI-compatible LLM (BYO key) · PWA (Service Worker) · SVG Gantt (zero-dependency) |
-| Deployment | Docker Compose full-stack (postgres 18.4 + redis 7 + backend + frontend), offline tar distribution supported |
+| Deployment | **Windows portable package** (bundled Node, needs PostgreSQL 15+; the only official artifact) · Docker Compose (self-built, optional) |
 
 ---
 
@@ -145,35 +145,85 @@ Pinecone makes exactly one voluntary outbound request: the update check, a singl
 
 ## Quick Start
 
-### 1. Docker Full-Stack (Recommended)
+### 1. Windows Portable Package (Recommended)
+
+**The only official distribution artifact** is `pinecone-ce-portable-<version>-win-x64.zip` (Enterprise: `pinecone-ee-portable-<version>-win-x64.zip`). Unzip and run — the package **bundles its own Node runtime and needs no Docker, no Node install and no Redis**. All it requires is a Windows machine that can reach PostgreSQL. Download it from the GitHub **Releases** page (pushing a `v*` tag triggers `.github/workflows/release-portable.yml`, which publishes the zip plus `version.json` and `SHA256SUMS.txt`), or from your delivery contact; build locally with `node scripts/pack-portable.js`.
+
+#### Requirements
+
+| Item | Requirement |
+|---|---|
+| OS | Windows 10 / 11 x64 |
+| Database | PostgreSQL 15 or newer (local or reachable); superuser credentials needed once for initialisation |
+| Other | None. No Docker / Node / Redis / toolchain |
+
+#### Steps
+
+1. Unzip the package into its target directory (avoid non-ASCII / spaces in the path; keep the folder layout intact).
+2. Double-click **`setup-db.bat`** (once per machine). Enter the PostgreSQL superuser name and password; the script creates the role, the database and all tables, then writes `DATABASE_URL` plus both DB passwords into `.env`.
+3. Double-click **`start.bat`**. It launches the backend (3000) and the frontend (6173) minimised, waits for readiness and opens the browser.
+4. **Register the first account** — with `FIRST_USER_BECOMES_ADMIN=true` the first registered user becomes the platform admin. Afterwards set it to `false` and restart, then add further admins via `REGISTRATION_ADMIN_EMAILS` (**single line, comma-separated** — multi-line is silently ignored).
+5. **Tighten registration (recommended for production)**: change `REGISTRATION_MODE` from `open` to `whitelist` or `invite`. There is no `closed` value — `whitelist` with an empty list simply blocks everyone. Restart the backend after editing `.env`.
+
+#### Layout, ports and configuration
+
+| Path / port | Purpose |
+|---|---|
+| `.env` | **Single source of configuration**; restart after editing |
+| `db/schema.sql` | Schema used when initialising the database manually |
+| `uploads/` | Uploaded attachments (include in backups) |
+| `data/kb-collab/` | Knowledge-base collaboration state |
+| `logs/backend.log` · `logs/frontend.log` | First place to look when debugging |
+| `3000` | Backend API (`/api`, `/api/docs`); override with `BACKEND_PORT` |
+| `6173` | Web UI; LAN access via `http://<host-ip>:6173`; override with `FRONTEND_PORT` |
+
+#### Upgrade, stop, offline
+
+- **Stop**: run `stop.bat` (or close the two minimised windows).
+- **Upgrade**: `stop.bat` → replace the program files, **keep `.env`, `uploads/` and `data/`** → `start.bat`.
+- **Network behaviour**: one `GET` of the public `version.json` at startup for the update check; nothing is uploaded. Set `DISABLE_UPDATE_CHECK=true` to disable, or point `UPDATE_MANIFEST_URL` at your own mirror.
+- **Exposing it publicly**: the package serves HTTP on local ports. Terminate TLS in front of it with Nginx (see the "HTTPS" section under section 2).
+
+#### Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| `start.bat` says `.env` still contains `CHANGE_ME` | `setup-db.bat` was not run, or DB passwords were not set |
+| Backend log shows `table ... does not exist` | Database not initialised — run `setup-db.bat` |
+| UI loads but every API call returns 401 / 500 | Port 3000 taken, or `DATABASE_URL` points at the wrong database |
+| LAN clients cannot connect | Allow port 6173 through Windows Firewall |
+
+### 2. Docker Compose (Self-Built, Optional)
+
+> The Dockerfile and compose files are kept for Linux self-hosting and secondary development. **No official Docker image package is published** — you build it yourself. If the target environment is Windows and you do not want to build images, use the portable package in section 1. For air-gapped Linux, `scripts/release-images.sh <version> ce|ee` exports image tars plus a single-file release zip (the build machine needs registry access).
 
 ```bash
-# Prepare environment (reference .env.example)
-cp .env.example .env.prod
-# Edit .env.prod, at minimum set:
+# Prepare environment variables (production template lives in docker/)
+cp docker/.env.prod.example .env.prod
+# Edit .env.prod; at minimum set:
 #   DB_PASSWORD / APP_DB_PASSWORD / JWT_ACCESS_SECRET / JWT_REFRESH_SECRET
 
 # Build and start the full stack (postgres + redis + backend + frontend)
 docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
 
-# Check status (expect all 4 services Up, postgres/redis healthy)
+# Check status (expect 4 services Up, postgres/redis healthy)
 docker compose -f docker-compose.prod.yml --env-file .env.prod ps
 
 # Backend health check
 curl http://localhost:3000/api/health
 ```
 
-- Frontend: <http://localhost:6173> (`FRONTEND_PORT` configurable)
-- Backend API: <http://localhost:3000/api> (`BACKEND_PORT` configurable)
-- ⚠️ On first boot the postgres container runs the init script (creates DB, roles, users); schema is then applied by `prisma migrate deploy`.
+- Frontend: <http://localhost:6173> (`FRONTEND_PORT`)
+- API: <http://localhost:3000/api> (`BACKEND_PORT`)
+- ⚠️ On first boot the postgres container runs the init script (role + database); tables are applied by `prisma migrate deploy`.
 
-### HTTPS (Enterprise Deployment Required)
+#### HTTPS (required in production)
 
-Production should **always enable TLS**. Two approaches:
+Always enable TLS in production. Two options:
 
-**Option A — Nginx reverse proxy terminates TLS (recommended, enterprise standard)**
+**Option A: terminate TLS at Nginx (recommended)**
 
-Frontend/backend containers still serve HTTP; Nginx exposes `https://`:
+Containers keep speaking HTTP; Nginx serves `https://`:
 
 ```nginx
 server {
@@ -196,38 +246,20 @@ server {
 server { listen 80; server_name pinecone.example.com; return 301 https://$host$request_uri; }
 ```
 
-Access: frontend `https://pinecone.example.com/`, API `https://pinecone.example.com/api`.
+Then use `https://pinecone.example.com/` for the UI and `https://pinecone.example.com/api` for the API.
 
-**Option B — Backend native HTTPS (direct connect without a proxy)**
+**Option B: native HTTPS on the backend (no reverse proxy)**
 
 ```bash
 HTTPS_ENABLED=true
 HTTPS_CERT_PATH=/path/fullchain.pem
 HTTPS_KEY_PATH=/path/privkey.pem
-COOKIE_SECURE=true     # must match https
+COOKIE_SECURE=true     # must match HTTPS
 ```
 
-> **⚠️ When enabling HTTPS, three settings must agree**: (1) frontend `NEXT_PUBLIC_API_URL=https://<domain>/api`; (2) backend `COOKIE_SECURE=true`; (3) `SSO_REDIRECT_BASE_URL` uses the https domain. Any mismatch breaks login/SSO/WebSocket.
+> **⚠️ With HTTPS, three settings must agree**: (1) frontend `NEXT_PUBLIC_API_URL=https://<domain>/api`; (2) backend `COOKIE_SECURE=true`; (3) `SSO_REDIRECT_BASE_URL` on an https domain. Any mismatch breaks login / SSO / WebSocket.
 
-### 2. Offline tar Distribution
-
-For customer environments without source access, distribute the single `pinecone-release-*.zip` package:
-
-```bash
-unzip pinecone-release-1.0.zip
-cd <package dir>
-docker load < pinecone-backend.tar
-docker load < pinecone-frontend.tar
-
-cd config
-cp .env.prod.example .env.prod
-# Edit .env.prod: DB passwords, JWT secrets, FRONTEND_URL / API_URL / WS_URL, REGISTRATION_ADMIN_EMAILS
-
-# Start (do NOT add --build; the package has no source)
-docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
-```
-
-### 3. Local Development (No Docker)
+### 3. Local Development (from source)
 
 Requirements: Node.js ≥ 22.12 (with corepack), pnpm 11 (pinned `pnpm@11.10.0`), PostgreSQL 18, Redis 7.
 
@@ -254,7 +286,7 @@ pnpm dev
 
 ## Environment Variables
 
-Key variables (full list in `.env.example` / `docker/.env.prod.example`):
+Key variables (full list in `.env.example` / `docker/.env.prod.example`; **the portable package generates its `.env` via `setup-db.bat`** from the bundled `.env.example`):
 
 | Variable | Required | Purpose |
 |---|---|---|
@@ -264,7 +296,7 @@ Key variables (full list in `.env.example` / `docker/.env.prod.example`):
 | `JWT_ACCESS_SECRET` | yes | ≥32-char random; backend refuses to start if weak |
 | `JWT_REFRESH_SECRET` | yes | ≥32-char random |
 | `FIELD_ENCRYPTION_SECRET` | recommended | Separate AES-256-GCM key for reversible secrets (SSO clientSecret / webhook secret) |
-| `REDIS_URL` | yes | Redis connection |
+| `REDIS_URL` | no | Shared state across instances (API-token rate limiting, WS connection counts). Falls back to in-memory when unset — **leave empty for a single-node portable install** |
 | `FRONTEND_URL` | yes (prod) | Real frontend origin (CORS + WebSocket allowlist) |
 | `API_URL` / `WS_URL` | yes (prod) | Public API / WebSocket base URLs |
 | `COOKIE_SECURE` | prod | `true` when behind HTTPS reverse proxy |
@@ -294,8 +326,12 @@ pinecone/
 │   ├── .env.prod.example
 │   └── postgres/           # init SQL (creates roles/users, not tables)
 ├── deliverables/           # docs (user manual / SSO guide / design docs / deploy / reports)
-├── scripts/                # utilities (backup / decrypt / verify)
-├── docker-compose.prod.yml # production full-stack
+├── scripts/                # utilities (packaging / backup / decrypt / verify)
+│   ├── pack-portable.js    # build the Windows portable package -> dist/portable/*.zip
+│   ├── smoke-portable.js   # smoke-test the package using its bundled node
+│   └── release-images.sh   # optional: self-built Docker image bundle
+├── dist/                   # build artifacts (gitignored): portable/*.zip, version.json
+├── docker-compose.prod.yml # production full stack (self-built)
 ├── docker-compose.yml      # local dev infra (postgres + redis)
 ├── pnpm-workspace.yaml
 ├── turbo.json
@@ -329,6 +365,11 @@ pnpm --filter frontend dev       # next dev (port 6173)
 pnpm --filter frontend build     # next build
 pnpm --filter frontend lint
 pnpm --filter frontend typecheck # tsc --noEmit
+
+# Packaging
+node scripts/pack-portable.js                  # Windows portable package (bundled Node) -> dist/portable/*.zip
+node scripts/smoke-portable.js                 # smoke-test: boot the package with its own node and probe health
+scripts/release-images.sh <version> ce         # optional: self-built Docker image bundle for Linux / air-gapped
 ```
 
 ---
@@ -350,8 +391,9 @@ pnpm --filter frontend typecheck # tsc --noEmit
 
 | Document | Description |
 |---|---|
-| [Deployment Guide (EN)](deliverables/deployment-pinecone-EN.md) | Docker + no-Docker deployment |
-| [Deployment Guide (CN)](deliverables/deployment-pinecone-CN.md) | 部署说明（Docker / 无 Docker） |
+| [Deployment Guide (EN)](deliverables/deployment-pinecone-EN.md) | Three options: Windows portable / Docker Compose (self-built) / from source |
+| [Deployment Guide (CN)](deliverables/deployment-pinecone-CN.md) | 三选一：Windows 便携包 / Docker Compose 自建 / 源码 |
+| Portable package guide (shipped) | `README.txt` / `README_zh_cn.txt` inside the unzipped package — DB setup, start, first admin, upgrade, troubleshooting |
 | [Enterprise SSO Guide](deliverables/sso-enterprise-guide-1.0.0.md) | OIDC / SAML / SCIM IdP config cheat-sheet |
 
 > End-user manuals ship with the installation package (a full Chinese manual is also built into the in-product Knowledge Base); they are not kept in this repository.
