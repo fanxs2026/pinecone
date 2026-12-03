@@ -1,85 +1,42 @@
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
+import { createHmac } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
-import { validateManifest, executePluginHook, type PluginManifest, type PluginHookResult } from './plugin-runtime';
+import {
+  validateManifest,
+  executePluginHook,
+  executePluginFunction,
+  normalizePluginConfig,
+  type PluginManifest,
+  type PluginHookResult,
+} from './plugin-runtime';
+import { PLUGIN_REGISTRY, findPlugin } from './plugins';
 import { assertSafeOutboundUrl, isPrivateNetworkAllowed } from '../../common/utils/ssrf-guard';
 
 /**
- * I11 插件市场（2026-08-18 骨架）+ G11 插件 SDK 真实分发（2026-08-19）：
- * - 内置注册表（含可执行插件代码）
- * - 安装 → 事件总线 outbox 消费时，对已安装插件执行 onEvent 沙箱钩子（vm 零宿主引用 + 超时）
- * - B2 修复（2026-08-19）：沙箱无任何宿主引用，插件无 I/O 原语；副作用（HTTP 通知）
- *   由宿主按钩子返回值代理执行（SSRF 校验在宿主侧，B3 同源修复）
- * - 真实分发载体（包上传/远程仓库）留待后续；当前仅支持第一方白名单插件
+ * I11 插件市场（2026-08-18 骨架）+ G11 插件 SDK 真实分发（2026-08-19）
+ * + 5 个插件全部落地（2026-12-03）。
+ *
+ * 结构：
+ * - 注册表（plugins/）：每个插件自带可执行沙箱代码 + 声明式配置字段 + 能力标签
+ * - 安装/卸载/配置：工作区级安装记录（installed_plugins）
+ * - 事件分发：outbox 消费者（PluginEventDispatcherService）认领事件 → 插件 onEvent
+ * - 副作用：插件无 I/O 能力，HTTP 请求由宿主按插件返回的规格代发（SSRF + 超时 + 加签）
  */
 
-// G11 示例插件：事件 → 自定义 HTTP 通知（安装时 config.url 配置接收端）。
-// B2/B3 修复：不再在沙箱内 fetch（沙箱无 fetch），改为返回请求规格，由宿主代发并做 SSRF 校验。
-const EVENT_NOTIFIER_CODE = `
-module.exports = {
-  async onEvent(ctx) {
-    const url = ctx.config && ctx.config.url;
-    if (!url) return null;
-    return {
-      method: 'POST',
-      url: url,
-      headers: { 'Content-Type': 'application/json', 'User-Agent': 'Pinecone-Plugin/1.0' },
-      body: JSON.stringify({
-        event: ctx.eventName,
-        workspaceId: ctx.workspaceId || null,
-        payload: ctx.payload || null,
-      })
-    };
-  }
+/** 连通性测试用的合成事件（不写 outbox） */
+const SAMPLE_EVENT = {
+  eventName: 'STORY.CREATED',
+  action: 'CREATED',
+  entityType: 'STORY',
+  entityId: '00000000-0000-0000-0000-000000000000',
+  payload: {
+    code: 'DEMO-T-1',
+    title: '插件连通性测试事件',
+    status: 'OPEN',
+    priority: 'P2',
+    assigneeName: '测试用户',
+  },
 };
-`;
-
-const PLUGIN_REGISTRY: PluginManifest[] = [
-  {
-    id: 'webhook-advanced',
-    name: 'Webhook 高级模板',
-    version: '1.0.0',
-    description: '企微/钉钉/飞书消息模板 + 变量函数（本期预留）',
-    kind: 'WEBHOOK',
-    hooks: [],
-    code: '',
-  },
-  {
-    id: 'event-notifier',
-    name: '事件通知器（示例插件）',
-    version: '1.0.0',
-    description: 'G11 SDK 示例：任意事件触发时 POST 到配置的 URL（安装后 config.url 必填）',
-    kind: 'WEBHOOK',
-    hooks: ['onEvent'],
-    code: EVENT_NOTIFIER_CODE,
-  },
-  {
-    id: 'report-templates',
-    name: '报表模板库',
-    version: '1.0.0',
-    description: '月度周报 / 发布评审 / 客户反馈汇总等预设报表',
-    kind: 'REPORT',
-    hooks: [],
-    code: '',
-  },
-  {
-    id: 'kb-docx-export',
-    name: '知识库 DOCX 导出',
-    version: '1.0.0',
-    description: '页面树批量导出 Word 文档（预留）',
-    kind: 'KB',
-    hooks: [],
-    code: '',
-  },
-  {
-    id: 'import-jira',
-    name: 'Jira 导入器',
-    version: '1.0.0',
-    description: '从 Jira CSV/XML 导入 Story/缺陷（预留）',
-    kind: 'IMPORT',
-    hooks: [],
-    code: '',
-  },
-];
 
 @Injectable()
 export class MarketplaceService {
@@ -91,14 +48,25 @@ export class MarketplaceService {
   async list(workspaceId: string) {
     const installed = await this.prisma.installedPlugin.findMany({
       where: { workspaceId },
-      select: { pluginId: true, version: true, createdAt: true },
+      select: { pluginId: true, version: true, createdAt: true, config: true },
     });
     const installedMap = new Map(installed.map((i) => [i.pluginId, i]));
-    return PLUGIN_REGISTRY.map(({ code, ...p }) => ({
-      ...p,
-      installed: installedMap.has(p.id),
-      installedAt: installedMap.get(p.id)?.createdAt ?? null,
-    }));
+    return PLUGIN_REGISTRY.map(({ code, ...p }) => {
+      const row = installedMap.get(p.id);
+      const config = (row?.config ?? {}) as Record<string, unknown>;
+      return {
+        ...p,
+        executable: !!code,
+        configFields: p.configFields ?? [],
+        capabilities: p.capabilities ?? [],
+        hooks: p.hooks,
+        functions: p.functions ?? [],
+        installed: !!row,
+        installedAt: row?.createdAt ?? null,
+        // 前端只用它判断「是否已配置」，不回传完整配置（含可能的密钥）
+        configured: !!row && Object.keys(config).length > 0,
+      };
+    });
   }
 
   /** 已安装插件列表 */
@@ -111,7 +79,7 @@ export class MarketplaceService {
 
   /** 安装插件 */
   async install(workspaceId: string, pluginId: string, userId: string) {
-    const manifest = PLUGIN_REGISTRY.find((p) => p.id === pluginId);
+    const manifest = findPlugin(pluginId);
     if (!manifest) throw new NotFoundException('Plugin not found in registry');
     if (!validateManifest(manifest)) throw new BadRequestException('Plugin manifest invalid');
     const existing = await this.prisma.installedPlugin.findUnique({
@@ -130,49 +98,163 @@ export class MarketplaceService {
     });
   }
 
-  /** 卸载插件 */
+  /** 卸载插件（配置随行删除；插件产生的业务数据不动） */
   async uninstall(workspaceId: string, pluginId: string) {
     await this.prisma.installedPlugin.deleteMany({ where: { workspaceId, pluginId } });
     return { ok: true };
   }
 
-  /** 更新插件配置（如 event-notifier 的 config.url） */
-  async updateConfig(workspaceId: string, pluginId: string, config: Record<string, unknown>) {
-    const existing = await this.prisma.installedPlugin.findUnique({
+  private async requireInstalled(workspaceId: string, pluginId: string) {
+    const manifest = findPlugin(pluginId);
+    if (!manifest) throw new NotFoundException('Plugin not found in registry');
+    const row = await this.prisma.installedPlugin.findUnique({
       where: { workspaceId_pluginId: { workspaceId, pluginId } },
     });
-    if (!existing) throw new NotFoundException('Plugin not installed');
-    // B3 修复：config.url 若存在必须通过 SSRF 校验（插件出站由宿主代发）
-    const url = config?.url;
-    if (typeof url === 'string' && url.trim()) {
-      await assertSafeOutboundUrl(url.trim(), isPrivateNetworkAllowed());
+    if (!row) throw new NotFoundException('Plugin not installed');
+    return { manifest, row };
+  }
+
+  /** 读取配置（密码类字段置空并标记已设置，避免回显密钥） */
+  async getConfig(workspaceId: string, pluginId: string) {
+    const { manifest, row } = await this.requireInstalled(workspaceId, pluginId);
+    const stored = (row.config ?? {}) as Record<string, unknown>;
+    const fields = manifest.configFields ?? [];
+    const config: Record<string, unknown> = {};
+    const secretSet: Record<string, boolean> = {};
+    for (const field of fields) {
+      const value = stored[field.key];
+      if (field.type === 'password') {
+        config[field.key] = '';
+        secretSet[field.key] = typeof value === 'string' && value.length > 0;
+      } else {
+        config[field.key] = value ?? field.default ?? '';
+      }
     }
-    return this.prisma.installedPlugin.update({
-      where: { id: existing.id },
-      data: { config: config as object },
+    return { pluginId, configFields: fields, config, secretSet };
+  }
+
+  /** 更新配置：按声明字段校验 + URL 走 SSRF 校验 + 密码字段留空则保留原值 */
+  async updateConfig(workspaceId: string, pluginId: string, input: Record<string, unknown>) {
+    const { manifest, row } = await this.requireInstalled(workspaceId, pluginId);
+    const fields = manifest.configFields ?? [];
+    if (fields.length === 0) throw new BadRequestException('该插件没有可配置项');
+
+    const previous = (row.config ?? {}) as Record<string, unknown>;
+    const merged: Record<string, unknown> = { ...input };
+    for (const field of fields) {
+      if (field.type === 'password') {
+        const incoming = merged[field.key];
+        if (incoming === undefined || incoming === null || String(incoming).trim() === '') {
+          merged[field.key] = previous[field.key];
+        }
+      }
+    }
+
+    let normalized: Record<string, unknown>;
+    try {
+      normalized = normalizePluginConfig(fields, merged);
+    } catch (e) {
+      throw new BadRequestException((e as Error).message);
+    }
+    // 出站 URL 先过 SSRF 白名单（宿主代发是唯一出网通道）
+    for (const field of fields) {
+      if (field.type === 'url' && typeof normalized[field.key] === 'string' && normalized[field.key]) {
+        await assertSafeOutboundUrl(String(normalized[field.key]), isPrivateNetworkAllowed());
+      }
+    }
+    // 空值清理（未填的非必填字段不留空串）
+    for (const key of Object.keys(normalized)) {
+      if (normalized[key] === '') delete normalized[key];
+    }
+
+    await this.prisma.installedPlugin.update({
+      where: { id: row.id },
+      data: { config: normalized as object },
     });
+    return this.getConfig(workspaceId, pluginId);
   }
 
   /**
-   * G11 事件分发：工作区已安装插件 → 沙箱 onEvent 钩子。
-   * B2/B3 修复：钩子返回值含 url 时由宿主代发 HTTP（SSRF 校验 + 3s 超时），
+   * 配置试渲染：调用插件 preview 函数（纯逻辑、不出网），用于模板调试。
+   */
+  async preview(workspaceId: string, pluginId: string) {
+    const { manifest, row } = await this.requireInstalled(workspaceId, pluginId);
+    if (!manifest.functions?.includes('preview')) {
+      throw new BadRequestException('该插件不支持预览');
+    }
+    const workspace = await this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { id: true, name: true } });
+    const result = await executePluginFunction(manifest.code, 'preview', {
+      ...SAMPLE_EVENT,
+      workspaceId,
+      workspaceName: workspace?.name ?? '',
+      occurredAt: new Date().toISOString(),
+      config: (row.config ?? {}) as Record<string, unknown>,
+    });
+    if (!result) throw new BadRequestException('插件未返回预览结果');
+    return result;
+  }
+
+  /**
+   * 连通性测试：用合成事件跑一遍 onEvent 钩子并真实投递（不写 outbox）。
+   * 返回投递结果，便于用户确认地址/模板是否正确。
+   */
+  async test(workspaceId: string, pluginId: string) {
+    const { manifest, row } = await this.requireInstalled(workspaceId, pluginId);
+    if (!manifest.hooks.includes('onEvent')) throw new BadRequestException('该插件不处理事件');
+    const workspace = await this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { name: true } });
+    const spec = await executePluginHook(manifest.code, 'onEvent', {
+      ...SAMPLE_EVENT,
+      workspaceId,
+      workspaceName: workspace?.name ?? '',
+      occurredAt: new Date().toISOString(),
+      config: (row.config ?? {}) as Record<string, unknown>,
+    });
+    if (!spec || !spec.url) {
+      throw new BadRequestException('插件未返回投递目标：请检查 Webhook 地址是否已配置、事件过滤是否命中');
+    }
+    await this.hostNotify(spec);
+    return { ok: true, url: this.maskUrl(spec.url), method: spec.method ?? 'POST' };
+  }
+
+  /**
+   * 事件分发：工作区已安装插件 → 沙箱 onEvent 钩子。
+   * 钩子返回值含 url 时由宿主代发 HTTP（SSRF 校验 + 3s 超时 + 按需加签），
    * 沙箱本身无网络能力。单插件失败不影响宿主。
    */
-  async dispatchEvent(workspaceId: string | null, eventName: string, payload: unknown) {
+  async dispatchEvent(
+    workspaceId: string | null,
+    eventName: string,
+    payload: unknown,
+    meta: { entityId?: string | null; occurredAt?: string } = {},
+  ) {
     if (!workspaceId) return;
     const installed = await this.prisma.installedPlugin.findMany({ where: { workspaceId } });
     if (installed.length === 0) return;
-    for (const p of installed) {
-      const manifest = PLUGIN_REGISTRY.find((x) => x.id === p.pluginId);
-      if (!manifest?.code || !manifest.hooks.includes('onEvent')) continue;
+
+    const candidates = installed.filter((p) => {
+      const manifest = findPlugin(p.pluginId);
+      return !!manifest?.code && manifest.hooks.includes('onEvent');
+    });
+    if (candidates.length === 0) return;
+
+    const workspace = await this.prisma.workspace.findUnique({ where: { id: workspaceId }, select: { name: true } });
+    const occurredAt = meta.occurredAt ?? new Date().toISOString();
+    const [entityType, action = ''] = eventName.split('.');
+
+    for (const p of candidates) {
+      const manifest = findPlugin(p.pluginId) as PluginManifest;
       try {
         const outcome = await executePluginHook(manifest.code, 'onEvent', {
           eventName,
+          action,
+          entityType,
+          entityId: meta.entityId ?? null,
           workspaceId,
+          workspaceName: workspace?.name ?? '',
+          occurredAt,
           payload,
-          config: p.config ?? {},
+          config: (p.config ?? {}) as Record<string, unknown>,
         });
-        // 宿主代发：插件返回 { url, ... } 请求规格
         if (outcome && typeof outcome.url === 'string' && outcome.url.trim()) {
           await this.hostNotify(outcome);
         }
@@ -183,20 +265,62 @@ export class MarketplaceService {
     }
   }
 
-  /** 宿主代理 HTTP 通知（B2/B3：出站唯一通道，统一 SSRF 校验 + 超时） */
+  /** 宿主代理 HTTP 通知（出站唯一通道：SSRF 校验 + 3s 超时 + 可选加签） */
   private async hostNotify(spec: PluginHookResult): Promise<void> {
-    await assertSafeOutboundUrl(spec.url!, isPrivateNetworkAllowed());
+    let target = spec.url!;
+    let body = spec.body ?? '';
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(spec.headers ?? {}) };
+
+    if (spec.sign?.secret) {
+      const timestamp = Date.now();
+      if (spec.sign.scheme === 'dingtalk') {
+        const sign = createHmac('sha256', spec.sign.secret)
+          .update(`${timestamp}\n${spec.sign.secret}`)
+          .digest('base64');
+        const joiner = target.includes('?') ? '&' : '?';
+        target = `${target}${joiner}timestamp=${timestamp}&sign=${encodeURIComponent(sign)}`;
+      } else if (spec.sign.scheme === 'feishu') {
+        const stringToSign = `${timestamp}\n${spec.sign.secret}`;
+        const sign = createHmac('sha256', stringToSign).update('').digest('base64');
+        try {
+          const parsed = JSON.parse(body || '{}');
+          parsed.timestamp = String(timestamp);
+          parsed.sign = sign;
+          body = JSON.stringify(parsed);
+        } catch {
+          // 非 JSON 消息体不加签（保持原样投递）
+        }
+      }
+    }
+
+    await assertSafeOutboundUrl(target, isPrivateNetworkAllowed());
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3_000);
     try {
-      await fetch(spec.url!, {
+      const res = await fetch(target, {
         method: spec.method ?? 'POST',
-        headers: { 'Content-Type': 'application/json', ...(spec.headers ?? {}) },
-        body: spec.body ?? '',
+        headers,
+        body,
         signal: controller.signal,
       });
+      if (!res.ok) {
+        throw new Error(`webhook responded ${res.status}`);
+      }
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  /** 日志里隐藏 URL 中的 key/token */
+  private maskUrl(url: string): string {
+    try {
+      const u = new URL(url);
+      for (const key of ['key', 'access_token', 'token', 'sign']) {
+        if (u.searchParams.has(key)) u.searchParams.set(key, '***');
+      }
+      return u.toString();
+    } catch {
+      return url;
     }
   }
 }

@@ -224,23 +224,121 @@ export const ciApi = {
     apiClient.get<CiGateStatus>(`/workspaces/${wsId}/ci/gate-status`, { params: { releaseId } }),
 };
 
-// I11 插件市场（2026-08-18 P2）
+// I11 插件市场（2026-08-18 骨架，2026-12-03 五个插件全部可执行）
+export interface PluginConfigField {
+  key: string;
+  label: string;
+  type: 'text' | 'password' | 'url' | 'select' | 'textarea' | 'number' | 'boolean';
+  required?: boolean;
+  options?: { value: string; label: string }[];
+  placeholder?: string;
+  help?: string;
+  default?: string | number | boolean;
+}
+
 export interface MarketplacePlugin {
   id: string;
   name: string;
   version: string;
   description: string;
-  tags: string[];
+  tags?: string[];
   kind: 'WEBHOOK' | 'REPORT' | 'IMPORT' | 'KB' | 'OTHER';
+  hooks: string[];
+  functions?: string[];
+  capabilities: ('config' | 'webhook-test' | 'report-templates' | 'kb-docx-export' | 'jira-import')[];
+  configFields: PluginConfigField[];
+  executable: boolean;
   installed: boolean;
   installedAt: string | null;
+  configured: boolean;
 }
+
+export interface PluginConfigResponse {
+  pluginId: string;
+  configFields: PluginConfigField[];
+  config: Record<string, unknown>;
+  secretSet: Record<string, boolean>;
+}
+
+export interface ReportTemplate {
+  id: string;
+  name: string;
+  description: string;
+  sections: string[];
+}
+
+export interface KbExportSpace {
+  id: string;
+  name: string;
+  description?: string | null;
+  pageCount: number;
+  updatedAt: string;
+}
+
+export interface JiraPreviewResult {
+  jobId: string;
+  columnHeaders: string[];
+  rowCount: number;
+  columns: { recognized: { column: string; field: string }[]; unknown: string[] };
+  counts: { FEATURE: number; STORY: number; SUPPORT: number; skipped: number };
+  samples: { row: number; entity?: string; title?: string; status?: string; skip?: string }[];
+}
+
 export const marketplaceApi = {
   list: (wsId: string) => apiClient.get<MarketplacePlugin[]>(`/workspaces/${wsId}/marketplace/plugins`),
   install: (wsId: string, pluginId: string) =>
     apiClient.post(`/workspaces/${wsId}/marketplace/plugins/${pluginId}/install`),
   uninstall: (wsId: string, pluginId: string) =>
     apiClient.delete(`/workspaces/${wsId}/marketplace/plugins/${pluginId}`),
+  // 配置 / 试渲染 / 连通性测试
+  getConfig: (wsId: string, pluginId: string) =>
+    apiClient.get<PluginConfigResponse>(`/workspaces/${wsId}/marketplace/plugins/${pluginId}/config`),
+  updateConfig: (wsId: string, pluginId: string, config: Record<string, unknown>) =>
+    apiClient.put<PluginConfigResponse>(`/workspaces/${wsId}/marketplace/plugins/${pluginId}/config`, config),
+  preview: (wsId: string, pluginId: string) =>
+    apiClient.post<Record<string, unknown>>(`/workspaces/${wsId}/marketplace/plugins/${pluginId}/preview`),
+  test: (wsId: string, pluginId: string) =>
+    apiClient.post<{ ok: boolean; url: string; method: string }>(`/workspaces/${wsId}/marketplace/plugins/${pluginId}/test`),
+  // 报表模板库
+  reportTemplates: (wsId: string) =>
+    apiClient.get<{ installed: boolean; templates: ReportTemplate[] }>(`/workspaces/${wsId}/marketplace/report-templates`),
+  renderTemplate: (wsId: string, templateId: string, body: { days?: number; releaseId?: string }) =>
+    apiClient.post<{ title: string; templateId: string; templateName: string; markdown: string }>(
+      `/workspaces/${wsId}/marketplace/report-templates/${templateId}/render`,
+      body,
+    ),
+  downloadTemplate: (wsId: string, templateId: string, params: { days?: number; releaseId?: string }) =>
+    apiClient.get<Blob>(`/workspaces/${wsId}/marketplace/report-templates/${templateId}/download`, {
+      params,
+      responseType: 'blob',
+    }),
+  // 知识库 DOCX 导出
+  kbSpaces: (wsId: string) =>
+    apiClient.get<{ installed: boolean; spaces: KbExportSpace[] }>(`/workspaces/${wsId}/marketplace/kb-spaces`),
+  exportKb: (wsId: string, params: { spaceId: string; includeContent?: boolean; includeArchived?: boolean }) =>
+    apiClient.get<Blob>(`/workspaces/${wsId}/marketplace/kb-export`, { params, responseType: 'blob' }),
+  // Jira 导入器
+  jiraRules: (wsId: string) =>
+    apiClient.get<{ installed: boolean; rules: Record<string, unknown> | null }>(`/workspaces/${wsId}/marketplace/jira/rules`),
+  jiraJobs: (wsId: string) => apiClient.get(`/workspaces/${wsId}/marketplace/jira/jobs`),
+  jiraPreview: (wsId: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return apiClient.post<JiraPreviewResult>(`/workspaces/${wsId}/marketplace/jira/preview`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+  jiraRun: (wsId: string, body: { jobId: string; defaultFeatureId?: string }) =>
+    apiClient.post<{
+      status: string;
+      successCount: number;
+      failCount: number;
+      skipped: number;
+      created: { FEATURE: number; STORY: number; SUPPORT: number };
+      parentLinked: number;
+      parentMissed: number;
+      errors: { row: number; message: string }[];
+    }>(`/workspaces/${wsId}/marketplace/jira/run`, body),
 };
 
 // Features
