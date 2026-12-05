@@ -58,7 +58,9 @@ overrides:
   prosemirror-view: '1.42.3'
   body-parser: '2.4.0'
   qs: '6.17.1'
-  engine.io: '6.6.12'
+  # 2026-12-05：GHSA-c8pq-854x-25q2（Engine.IO DoS via memory exhaustion）
+  #   原钉 6.6.12 已被列入 advisory，修复版 >=6.6.13，仍是 6.6.x patch，API 兼容。
+  engine.io: '6.6.13'
   # 2026-12-03 安全审计：ws 两条线都在 advisory 内（pong 无界响应 → 内存耗尽 DoS）
   #   8.x 线（socket.io / engine.io / socket.io-adapter / 后端直依赖）→ 8.23.0
   #   6.x 线（y-websocket 老版本仍锁 ^6）→ 6.2.7
