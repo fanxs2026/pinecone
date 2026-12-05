@@ -112,6 +112,19 @@ function stripComments(src) {
   return src.replace(/--[^\n]*/g, '');
 }
 
+/**
+ * 列定义里「类型」部分的截断：DEFAULT / NOT NULL / PRIMARY KEY / REFERENCES /
+ * COLLATE / GENERATED / UNIQUE / CHECK 之后都不是类型。
+ * CREATE TABLE 与 ADD COLUMN 两条路径共用——增量补齐区的 ADD COLUMN 常写
+ * `boolean NOT NULL DEFAULT false`，不截断会被当成整串类型而与 prisma 误报不符。
+ */
+function cleanType(s) {
+  return String(s || '')
+    .split(/\s+(?:DEFAULT|NOT\s+NULL|PRIMARY\s+KEY|REFERENCES|COLLATE|GENERATED|UNIQUE|CHECK)\b/i)[0]
+    .replace(/,\s*$/, '')
+    .trim();
+}
+
 function parseSql(rawSrc) {
   const src = stripComments(rawSrc);
   const tables = {};
@@ -132,10 +145,7 @@ function parseSql(rawSrc) {
       if (!c) continue;
       const col = c[1];
       // 类型 = 到 DEFAULT / NOT NULL / PRIMARY KEY / REFERENCES / COLLATE 之前的部分
-      const typeStr = c[2]
-        .split(/\s+(?:DEFAULT|NOT\s+NULL|PRIMARY\s+KEY|REFERENCES|COLLATE|GENERATED)\b/i)[0]
-        .replace(/,\s*$/, '')
-        .trim();
+      const typeStr = cleanType(c[2]);
       tables[table].push(col);
       types[table][col] = typeStr;
     }
@@ -150,10 +160,10 @@ function parseSql(rawSrc) {
     if (!tables[table]) { tables[table] = []; types[table] = {}; }
     for (const a of body.matchAll(/ADD COLUMN\s+(?:IF NOT EXISTS\s+)?"?(\w+)"?\s+([^,;\n]+)/gi)) {
       if (!tables[table].includes(a[1])) tables[table].push(a[1]);
-      types[table][a[1]] = a[2].trim();
+      types[table][a[1]] = cleanType(a[2]);
     }
     for (const a of body.matchAll(/ALTER COLUMN\s+"?(\w+)"?\s+TYPE\s+(.+?)(?:\s+USING\b|,|\n|$)/gi)) {
-      types[table][a[1]] = a[2].trim();
+      types[table][a[1]] = cleanType(a[2]);
     }
   }
 
@@ -211,16 +221,18 @@ for (const [model, d] of Object.entries(models)) {
   }
 
   for (const a of d.attrs) {
-    const um = a.match(/^@@unique\(\[([^\]]+)\]/);
+    // Prisma 允许 @@unique / @@index 显式命名（map: "xxx"）；不认 map 会拿默认名去比对，
+    // 迁移里实际建的是 map 名 → 误报「缺唯一约束」。
+    const um = a.match(/^@@unique\(\[([^\]]+)\](?:\s*,\s*map:\s*"([^"]+)")?/);
     if (um) {
       const phys = um[1].split(',').map((s) => s.trim().replace(/\(.*\)$/, '')).map((n) => d.colMap[n] || n);
-      const nm = table + '_' + phys.join('_') + '_key';
+      const nm = um[2] || table + '_' + phys.join('_') + '_key';
       if (!sql.indexes.has(nm) && !sql.constraints.has(nm)) problems.push('缺唯一约束 ' + nm);
     }
-    const ixm = a.match(/^@@index\(\[([^\]]+)\]/);
+    const ixm = a.match(/^@@index\(\[([^\]]+)\](?:\s*,\s*map:\s*"([^"]+)")?/);
     if (ixm) {
       const phys = ixm[1].split(',').map((s) => s.trim().replace(/\(.*\)$/, '')).map((n) => d.colMap[n] || n);
-      const nm = table + '_' + phys.join('_') + '_idx';
+      const nm = ixm[2] || table + '_' + phys.join('_') + '_idx';
       if (!sql.indexes.has(nm)) problems.push('缺索引 ' + nm);
     }
   }
