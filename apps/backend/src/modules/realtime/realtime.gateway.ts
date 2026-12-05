@@ -55,7 +55,13 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
 
     try {
-      const payload = this.jwtService.verify(token, { secret: getSecret('JWT_ACCESS_SECRET', 32) }) as { sub: string; email: string };
+      const payload = this.jwtService.verify(token, { secret: getSecret('JWT_ACCESS_SECRET', 32) }) as {
+        sub: string;
+        email: string;
+        scope?: string;
+      };
+      // mfaToken（登录第二步的临时凭据）不能用来建立实时连接
+      if (payload.scope) throw new Error('token scope not allowed');
       const userId = payload.sub;
       void this.setupConnection(client, userId);
     } catch {

@@ -6,6 +6,10 @@ import * as bcrypt from 'bcryptjs';
 import { AuthService } from './auth.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MailService } from '../mail/mail.service';
+import { SecurityPolicyService } from '../security/security-policy.service';
+import { SessionService } from '../security/session.service';
+import { MfaService } from '../security/mfa.service';
+import { AuditService } from '../audit/audit.service';
 
 // Mock secrets access: unit tests must not depend on JWT_* env vars.
 jest.mock('../../common/config/env-secrets', () => ({
@@ -35,6 +39,11 @@ describe('AuthService', () => {
     passwordHash: null as string | null,
     refreshTokenHash: null as string | null,
     workspaceMembers: [],
+    totpEnabled: false,
+    totpSecret: null as string | null,
+    totpRecoveryCodes: [] as string[],
+    active: true,
+    isSystemAdmin: false,
   };
 
   beforeEach(async () => {
@@ -56,6 +65,33 @@ describe('AuthService', () => {
       workspaceMember: {
         findFirst: jest.fn(),
       },
+      session: {
+        create: jest.fn().mockResolvedValue({ id: 's1' }),
+        update: jest.fn().mockResolvedValue({}),
+        findUnique: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      passwordHistory: {
+        findMany: jest.fn().mockResolvedValue([]),
+        create: jest.fn().mockResolvedValue({}),
+      },
+      setting: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        upsert: jest.fn().mockResolvedValue({}),
+      },
+      auditLog: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({}),
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      // generateTokens 用交互式事务；测试里直接把同一份 mock 当 tx 用
+      $transaction: jest.fn(async (arg: any) =>
+        typeof arg === 'function' ? arg(prisma) : Promise.all(arg),
+      ),
     };
     jwt = {
       sign: jest.fn().mockReturnValue('signed-token'),
@@ -74,6 +110,49 @@ describe('AuthService', () => {
             sendPasswordResetEmail: jest.fn().mockResolvedValue(true),
           },
         },
+        // 安全策略：单测只关心认证流程，策略细节由 security-policy.spec.ts 覆盖
+        {
+          provide: SecurityPolicyService,
+          useValue: {
+            getPolicy: jest.fn().mockResolvedValue({
+              password: {
+                minLength: 8,
+                requireUppercase: false,
+                requireLowercase: false,
+                requireDigit: false,
+                requireSymbol: false,
+                maxAgeDays: 0,
+                historyCount: 0,
+                lockoutThreshold: 5,
+                lockoutMinutes: 15,
+              },
+              session: { idleMinutes: 30, absoluteHours: 12 },
+              mfa: { policy: 'optional' },
+              audit: { retentionDays: 180 },
+            }),
+            assertPasswordStrength: jest.fn(),
+            isPasswordExpired: jest.fn().mockReturnValue(false),
+            requiresMfaEnrollment: jest.fn().mockReturnValue(false),
+          },
+        },
+        {
+          provide: SessionService,
+          useValue: {
+            create: jest.fn().mockResolvedValue('s1'),
+            validate: jest.fn().mockResolvedValue(true),
+            revoke: jest.fn().mockResolvedValue(undefined),
+            revokeAllForUser: jest.fn().mockResolvedValue(0),
+            listActive: jest.fn().mockResolvedValue([]),
+          },
+        },
+        {
+          provide: MfaService,
+          useValue: {
+            status: jest.fn().mockResolvedValue({ enabled: false, enrolledAt: null, recoveryCodesLeft: 0 }),
+            verifyLoginCode: jest.fn().mockResolvedValue(true),
+          },
+        },
+        { provide: AuditService, useValue: { log: jest.fn().mockResolvedValue(undefined) } },
       ],
     }).compile();
 
@@ -91,7 +170,11 @@ describe('AuthService', () => {
     ).rejects.toThrow(UnauthorizedException);
 
     // The critical assertion: a failed login must never write a new hash
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    // 失败登录不再等于"不写库"——要累加 failedLoginCount 做锁定，
+    // 但绝不能写 passwordHash（历史漏洞：失败时重置口令 = 账号接管）
+    expect(prisma.user.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ passwordHash: expect.anything() }) }),
+    );
   });
 
   it('login: unknown email throws Unauthorized and never writes', async () => {
@@ -100,7 +183,11 @@ describe('AuthService', () => {
     await expect(
       service.login({ email: 'nobody@x.com', password: 'whatever' }),
     ).rejects.toThrow(UnauthorizedException);
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    // 失败登录不再等于"不写库"——要累加 failedLoginCount 做锁定，
+    // 但绝不能写 passwordHash（历史漏洞：失败时重置口令 = 账号接管）
+    expect(prisma.user.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ passwordHash: expect.anything() }) }),
+    );
   });
 
   it('login: malformed stored hash throws Unauthorized and never writes', async () => {
@@ -109,14 +196,18 @@ describe('AuthService', () => {
     await expect(
       service.login({ email: 'a@b.com', password: 'anything' }),
     ).rejects.toThrow(UnauthorizedException);
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    // 失败登录不再等于"不写库"——要累加 failedLoginCount 做锁定，
+    // 但绝不能写 passwordHash（历史漏洞：失败时重置口令 = 账号接管）
+    expect(prisma.user.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ passwordHash: expect.anything() }) }),
+    );
   });
 
   it('login: correct password returns tokens and sanitized user', async () => {
     const user = { ...baseUser, passwordHash: await scryptHash('correct-password') };
     prisma.user.findUnique.mockResolvedValue(user);
 
-    const result = await service.login({ email: 'a@b.com', password: 'correct-password' });
+    const result: any = await service.login({ email: 'a@b.com', password: 'correct-password' });
 
     expect(result.accessToken).toBe('signed-token');
     expect(result.refreshToken).toEqual(expect.any(String));

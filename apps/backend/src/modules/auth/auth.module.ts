@@ -6,11 +6,15 @@ import { AuthService } from './auth.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { JwtRefreshStrategy } from './strategies/jwt-refresh.strategy';
 import { MailModule } from '../mail/mail.module';
+import { SecurityModule } from '../security/security.module';
+import { AuditModule } from '../audit/audit.module';
 import { getSecret } from '../../common/config/env-secrets';
 
 @Module({
   imports: [
     MailModule,
+    SecurityModule,
+    AuditModule,
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
       useFactory: () => ({

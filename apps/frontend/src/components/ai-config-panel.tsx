@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useTranslations } from 'next-intl';
 import { Sparkles, Save, Plug, Loader2, KeyRound, Trash2 } from 'lucide-react';
+import { AiBuildPanel } from '@/components/ai-build-panel';
 
 /**
  * 设置页「AI 服务」页签（2026-12-01）
@@ -109,6 +110,7 @@ export function AiConfigPanel({ workspaceId }: { workspaceId: string }) {
   })();
 
   return (
+    <div className="space-y-4">
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
@@ -225,5 +227,9 @@ export function AiConfigPanel({ workspaceId }: { workspaceId: string }) {
         <p className="border-t pt-3 text-xs text-muted-foreground">{t('privacyNote')}</p>
       </CardContent>
     </Card>
+
+    {/* AI Build：预览 → 确认 → 执行（决策 3） */}
+    <AiBuildPanel workspaceId={workspaceId} />
+    </div>
   );
 }

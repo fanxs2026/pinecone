@@ -34,6 +34,9 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [ssoLoading, setSsoLoading] = useState('');
   const [ssoProviders, setSsoProviders] = useState<SsoProvider[]>([]);
+  // 双因子第二步：password 阶段通过后拿到一次性 mfaToken，才显示验证码输入
+  const [mfaToken, setMfaToken] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
   const t = useTranslations('auth');
   const c = useTranslations('common');
 
@@ -75,6 +78,34 @@ export default function LoginPage() {
     e.preventDefault();
     setError('');
 
+    // ── 第二步：双因子验证 ──
+    if (mfaToken) {
+      const code = mfaCode.trim();
+      if (!code) {
+        setError(t('mfaCodeRequired'));
+        return;
+      }
+      setLoading(true);
+      try {
+        const res = await authApi.verifyMfa({ mfaToken, code });
+        setAuth(res.user, res.accessToken);
+        // 策略要求绑定双因子 / 口令已过期 → 直接送到安全设置页，不让人先干活再被拦
+        router.push(res.mustEnrollMfa || res.passwordExpired ? '/settings?tab=security' : '/');
+      } catch (err: any) {
+        const msg = err?.response?.data?.message;
+        setError(
+          err?.response
+            ? typeof msg === 'string' && msg !== 'Invalid verification code'
+              ? msg
+              : t('mfaFailed')
+            : t('networkError'),
+        );
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     // 以 DOM 实际值为准（自动填充兜底）；trim 掉复制粘贴带进来的空白
     const finalEmail = (emailRef.current?.value ?? email).trim();
     const finalPassword = passwordRef.current?.value ?? password;
@@ -86,7 +117,15 @@ export default function LoginPage() {
 
     setLoading(true);
     try {
-      const res = await authApi.login({ email: finalEmail, password: finalPassword });
+      const res: any = await authApi.login({ email: finalEmail, password: finalPassword });
+
+      // 账号已绑定 TOTP：后端此时不会下发任何可用凭据，只给 5 分钟有效的 mfaToken
+      if (res.mfaRequired) {
+        setMfaToken(res.mfaToken);
+        setMfaCode('');
+        return;
+      }
+
       setAuth(res.user, res.accessToken);
       router.push('/');
     } catch (err: any) {
@@ -123,41 +162,71 @@ export default function LoginPage() {
             {error && (
               <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>
             )}
-            <div className="space-y-2">
-              <Label htmlFor="email">{c('email')}</Label>
-              <Input
-                id="email"
-                ref={emailRef}
-                type="email"
-                placeholder="name@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                autoComplete="email"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="password">{c('password')}</Label>
-              <Input
-                id="password"
-                ref={passwordRef}
-                type="password"
-                placeholder="••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                autoComplete="current-password"
-              />
-            </div>
-            <div className="flex justify-end">
-              <Link href="/forgot-password" className="text-xs text-muted-foreground hover:text-primary hover:underline">
-                {t('forgotPassword')}
-              </Link>
-            </div>
+            {mfaToken ? (
+              <div className="space-y-2">
+                <Label htmlFor="mfaCode">{t('mfaCodeLabel')}</Label>
+                <Input
+                  id="mfaCode"
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  placeholder="123456"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  autoFocus
+                  maxLength={32}
+                />
+                <p className="text-xs text-muted-foreground">{t('mfaCodeHint')}</p>
+                <button
+                  type="button"
+                  className="text-xs text-muted-foreground hover:text-primary hover:underline"
+                  onClick={() => {
+                    setMfaToken('');
+                    setMfaCode('');
+                    setError('');
+                  }}
+                >
+                  {t('mfaBackToPassword')}
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="email">{c('email')}</Label>
+                  <Input
+                    id="email"
+                    ref={emailRef}
+                    type="email"
+                    placeholder="name@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    autoComplete="email"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="password">{c('password')}</Label>
+                  <Input
+                    id="password"
+                    ref={passwordRef}
+                    type="password"
+                    placeholder="••••••••"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    autoComplete="current-password"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <Link href="/forgot-password" className="text-xs text-muted-foreground hover:text-primary hover:underline">
+                    {t('forgotPassword')}
+                  </Link>
+                </div>
+              </>
+            )}
           </CardContent>
           <CardFooter className="flex flex-col space-y-4">
             <Button type="submit" className="w-full" disabled={loading}>
-              {loading ? t('loginLoading') : c('login')}
+              {loading ? t('loginLoading') : mfaToken ? t('mfaVerify') : c('login')}
             </Button>
             {ssoProviders.length > 0 && (
               <>

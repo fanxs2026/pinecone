@@ -16,6 +16,7 @@ import { WorkspaceRoleGuard } from '../../common/guards/workspace-role.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { AiService } from './ai.service';
 import { AiConfigService } from './ai-config.service';
+import { AiBuildService } from './ai-build.service';
 
 export class SummarizeDto {
   @ApiProperty({ enum: ['WORKSPACE', 'RELEASE'] })
@@ -52,6 +53,32 @@ export class DecomposeStoryDto {
   @ApiProperty({ description: '要拆解的任务 ID' })
   @IsUUID()
   storyId!: string;
+}
+
+/** 工作区统一问答（实体 + 知识库） */
+export class AskWorkspaceDto {
+  @ApiProperty({ description: '自然语言问题' })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(500)
+  question!: string;
+}
+
+/** AI Build 预览：只生成计划，不落库 */
+export class BuildPreviewDto {
+  @ApiProperty({ description: '自然语言指令，如“把 PIN-T-3 改成 DONE，再建一个回归测试任务”' })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(1000)
+  instruction!: string;
+}
+
+/** AI Build 执行：携带预览阶段签发的凭据 */
+export class BuildExecuteDto {
+  @ApiProperty({ description: '预览阶段返回的 previewToken' })
+  @IsString()
+  @MaxLength(20000)
+  previewToken!: string;
 }
 
 /** 工作区级 AI（BYO Endpoint）配置写入。apiKey 留空 = 保留已存 key */
@@ -117,6 +144,7 @@ export class AiController {
   constructor(
     private service: AiService,
     private aiConfig: AiConfigService,
+    private aiBuild: AiBuildService,
   ) {}
 
   // ===== 工作区 AI 配置（BYO Endpoint）=====
@@ -201,5 +229,44 @@ export class AiController {
   @ApiOperation({ summary: '知识库 AI 问答：tsvector 检索 top 页 + LLM 作答（未配置返回相关页面；PRIVATE 页按角色过滤）' })
   kbAsk(@Param('wsId') wsId: string, @Body() dto: KbAskDto, @Req() req: any) {
     return this.service.askKb(wsId, dto.question, req?.workspaceMember?.role);
+  }
+
+  @Post('ask')
+  @UseGuards(WorkspaceRoleGuard)
+  @Roles('VIEWER')
+  // 统一召回（4 实体 + KB）+ LLM 作答，比 kb-ask 更重
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({
+    summary: '工作区统一问答：实体 + 知识库混合召回，答案带实体编号/页面引用',
+  })
+  ask(@Param('wsId') wsId: string, @Body() dto: AskWorkspaceDto, @Req() req: any) {
+    return this.service.askWorkspace(
+      wsId,
+      dto.question,
+      req?.workspaceMember?.role,
+      req.user?.id,
+    );
+  }
+
+  // ===== AI Build（预览 → 确认 → 执行，决策 3）=====
+
+  @Post('build/preview')
+  @UseGuards(WorkspaceRoleGuard)
+  @Roles('MEMBER')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiOperation({ summary: 'AI Build 预览：自然语言 → 结构化操作列表（不落库，返回签名凭据）' })
+  buildPreview(@Param('wsId') wsId: string, @Body() dto: BuildPreviewDto, @Req() req: any) {
+    return this.aiBuild.preview(wsId, dto.instruction, {
+      id: req.user.id,
+      role: req?.workspaceMember?.role,
+    });
+  }
+
+  @Post('build/execute')
+  @UseGuards(WorkspaceRoleGuard)
+  @Roles('MEMBER')
+  @ApiOperation({ summary: 'AI Build 执行：校验预览凭据后逐条执行（写审计链，凭据一次性）' })
+  buildExecute(@Param('wsId') wsId: string, @Body() dto: BuildExecuteDto, @Req() req: any) {
+    return this.aiBuild.execute(wsId, dto.previewToken, { id: req.user.id });
   }
 }

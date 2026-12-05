@@ -3,6 +3,8 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { getSecret } from '../../../common/config/env-secrets';
+import { SecurityPolicyService } from '../../security/security-policy.service';
+import { SessionService } from '../../security/session.service';
 
 // M-01：access token 可从 httpOnly cookie（pinecone-access）读取，
 // 前端无需在 JS 内存持有 token（XSS 无法窃取）
@@ -29,7 +31,11 @@ function extractAccessTokenFromCookie(req: any): string | null {
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(private prisma: PrismaService) {
+  constructor(
+    private prisma: PrismaService,
+    private policyService: SecurityPolicyService,
+    private sessionService: SessionService,
+  ) {
     super({
       jwtFromRequest: ExtractJwt.fromExtractors([
         ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -42,7 +48,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  async validate(payload: { sub: string; email: string }) {
+  async validate(payload: { sub: string; email: string; sid?: string; scope?: string }) {
+    // 登录第二步的 mfaToken 与 access token 用同一签名密钥，必须显式区分，
+    // 否则「只有密码、没过第二因子」的玩家能拿 mfaToken 直接调 API（绕过双因子）。
+    if (payload.scope) {
+      throw new UnauthorizedException('This token cannot be used for API access');
+    }
+
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
     });
@@ -53,6 +65,26 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (user.active === false) {
       throw new UnauthorizedException('Account is disabled');
     }
-    return { id: user.id, email: user.email, name: user.name, isSystemAdmin: user.isSystemAdmin === true };
+
+    // 会话校验（等保 8.1.4.3）：空闲超时 / 绝对超时 / 改密踢下线。
+    // 没有 sid 的 token 来自升级前的签名 → 一律要求重新登录。
+    if (!payload.sid) {
+      throw new UnauthorizedException('Session required, please sign in again');
+    }
+    const policy = await this.policyService.getPolicy();
+    const alive = await this.sessionService.validate(payload.sid, policy);
+    if (!alive) {
+      throw new UnauthorizedException('Session expired');
+    }
+
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      isSystemAdmin: user.isSystemAdmin === true,
+      // 供 MfaEnforcementGuard 判断"策略要求绑定但还没绑"，避免每请求再查一次用户
+      totpEnabled: user.totpEnabled === true,
+      sessionId: payload.sid,
+    };
   }
 }

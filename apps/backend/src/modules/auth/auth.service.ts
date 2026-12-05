@@ -1,7 +1,6 @@
 import { Injectable, Logger, UnauthorizedException, ConflictException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { randomBytes, timingSafeEqual, scrypt, createHash } from 'node:crypto';
-import * as bcrypt from 'bcryptjs';
+import { randomBytes, createHash } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { getEffectiveRegistrationMode } from '../../common/config/registration-mode';
 import { firstUserBecomesAdminEnabled } from '../../common/config/platform-admin';
@@ -11,23 +10,12 @@ import { LoginDto } from './dto/login.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { getSecret } from '../../common/config/env-secrets';
+import { hashPassword, verifyPassword } from '../../common/utils/password';
+import { SecurityPolicyService } from '../security/security-policy.service';
+import { SessionService } from '../security/session.service';
+import { MfaService } from '../security/mfa.service';
+import { AuditService } from '../audit/audit.service';
 
-// Promisified scrypt: use a thin wrapper since Node's promisify
-// doesn't handle the overloaded scrypt function cleanly.
-// NOTE: must pass maxmem explicitly — Node's default is 32MB which is
-// exceeded by N=32768,r=8 (~33.5MB) and N=131072,r=8 (~128MB).
-function scryptAsync(password: string, salt: Buffer, keylen: number, N: number): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    scrypt(password, salt, keylen, { N, r: 8, p: 1, maxmem: 256 * 1024 * 1024 }, (err, derivedKey) => {
-      if (err) reject(err);
-      else resolve(derivedKey);
-    });
-  });
-}
-
-// scrypt parameters: N=2^15 (32768), r=8, p=1, keylen=64 (OWASP 2023 interactive: N >= 2^15)
-const SCRYPT_KEYLEN = 64;
-const SCRYPT_OPTIONS = { N: 32768, r: 8, p: 1 } as const;
 // 密码重置令牌有效期：30 分钟
 const RESET_TOKEN_TTL_MS = 30 * 60 * 1000;
 
@@ -51,53 +39,19 @@ function hashRefreshToken(token: string): string {
 }
 
 /**
- * Hash a password with scrypt (memory-hard KDF).
- * Format: $scrypt$N$salt$hash
- *   - N: cost factor (e.g., 16384)
- *   - salt: hex-encoded 32-byte random salt
- *   - hash: hex-encoded derived key
+ * 认证服务：注册/登录（含双因子第二步）/刷新/改密/重置。
+ * 口令哈希与校验已抽到 common/utils/password（MfaService 也复用）。
  */
-async function hashPassword(password: string): Promise<string> {
-  const salt = randomBytes(32);
-  const derivedKey = await scryptAsync(password, salt, SCRYPT_KEYLEN, SCRYPT_OPTIONS.N);
-  return `$scrypt$${SCRYPT_OPTIONS.N}$${salt.toString('hex')}$${derivedKey.toString('hex')}`;
-}
-
-/**
- * Verify a password against a hash. Supports both scrypt (current) and
- * bcrypt (legacy). If a bcrypt hash verifies successfully, the hash is
- * automatically upgraded to scrypt via the provided `upgrade` callback.
- */
-async function verifyPassword(
-  password: string,
-  storedHash: string,
-): Promise<{ valid: boolean; needsMigration: boolean }> {
-  // New scrypt hash: $scrypt$N$salt$hash
-  if (storedHash.startsWith('$scrypt$')) {
-    const [, , n, salt, expectedHash] = storedHash.split('$');
-    const N = parseInt(n, 10) || SCRYPT_OPTIONS.N;
-    const derivedKey = await scryptAsync(password, Buffer.from(salt, 'hex'), SCRYPT_KEYLEN, N);
-    const valid = timingSafeEqual(derivedKey, Buffer.from(expectedHash, 'hex'));
-    // needsMigration: hash was derived with a lower cost factor than current
-    return { valid, needsMigration: valid && N < SCRYPT_OPTIONS.N };
-  }
-
-  // Legacy bcrypt hash: $2a$... or $2b$...
-  if (storedHash.startsWith('$2a$') || storedHash.startsWith('$2b$')) {
-    const valid = await bcrypt.compare(password, storedHash);
-    return { valid, needsMigration: valid };
-  }
-
-  // Unknown format
-  return { valid: false, needsMigration: false };
-}
-
 @Injectable()
 export class AuthService {
   constructor(
     private prisma: PrismaService,
     private jwtService: JwtService,
     private mailService: MailService,
+    private policyService: SecurityPolicyService,
+    private sessionService: SessionService,
+    private mfaService: MfaService,
+    private audit: AuditService,
   ) {}
 
   /**
@@ -169,6 +123,10 @@ export class AuthService {
   }
 
   private async createUser(dto: RegisterDto, email: string) {
+    // 注册即受口令策略约束（等保 8.1.4.1）：强度不足直接 400，不建号
+    const policy = await this.policyService.getPolicy();
+    this.policyService.assertPasswordStrength(dto.password, policy, { email, name: dto.name });
+
     const passwordHash = await hashPassword(dto.password);
     let user: any;
     try {
@@ -177,6 +135,7 @@ export class AuthService {
           email,
           name: dto.name,
           passwordHash,
+          passwordChangedAt: new Date(),
         },
       });
     } catch (e: any) {
@@ -202,7 +161,13 @@ export class AuthService {
       }
     }
 
-    const tokens = await this.generateTokens(user.id, user.email);
+    // 注册即建立会话：所有 access token 必须带 sid，否则 JwtStrategy 会以
+    // "Session required, please sign in again" 拒绝（E2E E7 曾因此 401）。
+    // 不传 ip/userAgent：注册端点拿不到请求上下文，登录流程会补齐。
+    const sessionId = await this.sessionService.create(user.id, {
+      mfaVerified: false,
+    });
+    const tokens = await this.generateTokens(user.id, user.email, { sessionId });
     return { user: this.sanitizeUser(user), ...tokens };
   }
 
@@ -273,34 +238,101 @@ export class AuthService {
       throw new BadRequestException('重置链接无效或已过期');
     }
 
+    const target = await this.prisma.user.findUnique({
+      where: { id: record.userId },
+      select: { email: true, name: true, passwordHash: true },
+    });
+    if (!target) throw new BadRequestException('重置链接无效或已过期');
+
+    // 重置同样受口令策略约束（否则"忘记密码"成了绕过复杂度要求的后门）
+    const policy = await this.policyService.getPolicy();
+    this.policyService.assertPasswordStrength(dto.newPassword, policy, {
+      email: target.email,
+      name: target.name,
+    });
+
     const passwordHash = await hashPassword(dto.newPassword);
     await this.prisma.$transaction([
-      // 1. 更新密码
+      // 1. 更新密码 + 记录变更时间（口令有效期重新计时）
       this.prisma.user.update({
         where: { id: record.userId },
-        data: { passwordHash },
+        data: {
+          passwordHash,
+          passwordChangedAt: new Date(),
+          refreshTokenHash: null,
+          failedLoginCount: 0,
+          lockedUntil: null,
+        },
       }),
-      // 2. 令牌一次性作废
+      // 2. 旧口令进历史（防复用校验用）
+      this.prisma.passwordHistory.create({
+        data: { userId: record.userId, passwordHash: target.passwordHash },
+      }),
+      // 3. 令牌一次性作废
       this.prisma.passwordResetToken.update({
         where: { id: record.id },
         data: { usedAt: new Date() },
       }),
-      // 3. 清空 refresh token → 所有已登录会话强制下线
-      this.prisma.user.update({
-        where: { id: record.userId },
-        data: { refreshTokenHash: null },
-      }),
     ]);
+
+    // 4. 所有会话强制下线（含 access token，靠 session 表校验实现即时失效）
+    const revoked = await this.sessionService.revokeAllForUser(record.userId);
+    await this.audit.log({
+      action: 'PASSWORD_RESET',
+      category: 'AUTH',
+      actorId: record.userId,
+      actorEmail: target.email,
+      detail: { revokedSessions: revoked },
+    });
 
     return { success: true };
   }
 
-  async login(dto: LoginDto) {
-    const user = await this.prisma.user.findUnique({
-      where: { email: dto.email.toLowerCase().trim() },
-    });
+  /**
+   * 登录第一步。
+   *
+   * 等保 8.1.4.1 / 8.1.4.2 的落点：
+   * - 连续失败达阈值 → 锁定一段时间（DB 持久化，多实例一致）
+   * - 账号已绑定 TOTP → **不发 token**，只发一次性 mfaToken（5 分钟、scope=mfa），
+   *   必须第二步验码通过才真正建立会话
+   * - 策略要求但尚未绑定 → 正常登录，但响应带 mustEnrollMfa，前端强制跳绑定页
+   * - 口令过期 → 响应带 passwordExpired，前端强制跳改密
+   */
+  async login(dto: LoginDto, meta: { ip?: string | null; userAgent?: string | null } = {}) {
+    const policy = await this.policyService.getPolicy();
+    const email = dto.email.toLowerCase().trim();
+    const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user) {
+      await this.audit.log({
+        action: 'LOGIN_FAILED',
+        category: 'AUTH',
+        result: 'FAILURE',
+        actorEmail: email,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        detail: { reason: 'UNKNOWN_ACCOUNT' },
+      });
       throw new UnauthorizedException('Invalid credentials');
+    }
+
+    // 锁定期内直接拒绝（不泄露"密码对不对"）
+    const now = new Date();
+    if (user.lockedUntil && user.lockedUntil.getTime() > now.getTime()) {
+      await this.audit.log({
+        action: 'LOGIN_BLOCKED_LOCKED',
+        category: 'AUTH',
+        result: 'FAILURE',
+        actorId: user.id,
+        actorEmail: user.email,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        detail: { lockedUntil: user.lockedUntil.toISOString() },
+      });
+      throw new UnauthorizedException({
+        message: 'Account temporarily locked due to repeated failed logins',
+        code: 'ACCOUNT_LOCKED',
+        lockedUntil: user.lockedUntil.toISOString(),
+      });
     }
 
     // SECURITY: verification failure must NEVER reset the password.
@@ -318,12 +350,52 @@ export class AuthService {
     }
 
     if (!valid) {
+      const threshold = policy.password.lockoutThreshold;
+      const failed = (user.failedLoginCount ?? 0) + 1;
+      const lock = threshold > 0 && failed >= threshold;
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          failedLoginCount: failed,
+          lockedUntil: lock
+            ? new Date(now.getTime() + policy.password.lockoutMinutes * 60_000)
+            : null,
+        },
+      });
+      await this.audit.log({
+        action: lock ? 'ACCOUNT_LOCKED' : 'LOGIN_FAILED',
+        category: 'AUTH',
+        result: 'FAILURE',
+        actorId: user.id,
+        actorEmail: user.email,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        detail: { reason: 'BAD_PASSWORD', failedLoginCount: failed, threshold },
+      });
       throw new UnauthorizedException('Invalid credentials');
     }
 
     // 账号禁用校验：管理员可停用用户，禁用后禁止登录
     if (user.active === false) {
+      await this.audit.log({
+        action: 'LOGIN_FAILED',
+        category: 'AUTH',
+        result: 'FAILURE',
+        actorId: user.id,
+        actorEmail: user.email,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        detail: { reason: 'ACCOUNT_DISABLED' },
+      });
       throw new UnauthorizedException('Account is disabled. Contact your administrator.');
+    }
+
+    // 成功：清零失败计数
+    if (user.failedLoginCount > 0 || user.lockedUntil) {
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: { failedLoginCount: 0, lockedUntil: null },
+      });
     }
 
     // Only after a SUCCESSFUL verification, transparently upgrade a legacy
@@ -332,33 +404,269 @@ export class AuthService {
       const newHash = await hashPassword(dto.password);
       await this.prisma.user.update({
         where: { id: user.id },
-        data: { passwordHash: newHash },
+        data: { passwordHash: newHash, passwordChangedAt: new Date() },
       });
     }
 
-    const tokens = await this.generateTokens(user.id, user.email);
-    return { user: this.sanitizeUser(user), ...tokens };
+    // 已绑定双因子 → 第二步验证，绝不在此处签发可用 token
+    if (user.totpEnabled) {
+      const mfaToken = this.jwtService.sign(
+        { sub: user.id, email: user.email, scope: 'mfa' },
+        { expiresIn: '5m' },
+      );
+      await this.audit.log({
+        action: 'LOGIN_MFA_CHALLENGE',
+        category: 'AUTH',
+        actorId: user.id,
+        actorEmail: user.email,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      });
+      return { mfaRequired: true as const, mfaToken };
+    }
+
+    const sessionId = await this.sessionService.create(user.id, {
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      mfaVerified: false,
+    });
+    const tokens = await this.generateTokens(user.id, user.email, { sessionId });
+
+    const mustEnrollMfa = this.policyService.requiresMfaEnrollment(policy, user);
+    const passwordExpired = this.policyService.isPasswordExpired(policy, user);
+
+    await this.audit.log({
+      action: 'LOGIN_SUCCESS',
+      category: 'AUTH',
+      actorId: user.id,
+      actorEmail: user.email,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      detail: { sessionId, mfaEnabled: false },
+    });
+
+    return {
+      user: this.sanitizeUser(user),
+      ...tokens,
+      mustEnrollMfa,
+      passwordExpired,
+    };
+  }
+
+  /**
+   * 登录第二步：用 mfaToken + 动态码（或恢复码）换取正式会话。
+   */
+  async verifyMfaLogin(
+    mfaToken: string,
+    code: string,
+    meta: { ip?: string | null; userAgent?: string | null } = {},
+  ) {
+    let payload: { sub?: string; email?: string; scope?: string };
+    try {
+      payload = this.jwtService.verify(mfaToken);
+    } catch {
+      throw new UnauthorizedException({ message: 'MFA challenge expired', code: 'MFA_TOKEN_INVALID' });
+    }
+    if (payload.scope !== 'mfa' || !payload.sub) {
+      throw new UnauthorizedException({ message: 'Invalid MFA challenge', code: 'MFA_TOKEN_INVALID' });
+    }
+
+    const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
+    if (!user || user.active === false) {
+      throw new UnauthorizedException('Invalid credentials');
+    }
+
+    const policy = await this.policyService.getPolicy();
+    if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
+      throw new UnauthorizedException({ message: 'Account temporarily locked', code: 'ACCOUNT_LOCKED' });
+    }
+
+    const ok = await this.mfaService.verifyLoginCode(user.id, code);
+    if (!ok) {
+      const threshold = policy.password.lockoutThreshold;
+      const failed = (user.failedLoginCount ?? 0) + 1;
+      const lock = threshold > 0 && failed >= threshold;
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          failedLoginCount: failed,
+          lockedUntil: lock ? new Date(Date.now() + policy.password.lockoutMinutes * 60_000) : null,
+        },
+      });
+      await this.audit.log({
+        action: 'MFA_VERIFY_FAILED',
+        category: 'AUTH',
+        result: 'FAILURE',
+        actorId: user.id,
+        actorEmail: user.email,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        detail: { failedLoginCount: failed },
+      });
+      throw new UnauthorizedException({ message: 'Invalid verification code', code: 'INVALID_TOTP' });
+    }
+
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { failedLoginCount: 0, lockedUntil: null },
+    });
+
+    const sessionId = await this.sessionService.create(user.id, {
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      mfaVerified: true,
+    });
+    const tokens = await this.generateTokens(user.id, user.email, { sessionId });
+    const passwordExpired = this.policyService.isPasswordExpired(policy, user);
+
+    await this.audit.log({
+      action: 'LOGIN_SUCCESS',
+      category: 'AUTH',
+      actorId: user.id,
+      actorEmail: user.email,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      detail: { sessionId, mfa: true },
+    });
+
+    return { user: this.sanitizeUser(user), ...tokens, mustEnrollMfa: false, passwordExpired };
+  }
+
+  /**
+   * 修改口令（已登录用户）。
+   * 校验：当前口令正确 + 新口令符合策略 + 不复用最近 N 次 + 新旧不同。
+   * 成功后：写历史、更新 passwordChangedAt、踢掉除当前外所有会话、清 refresh token。
+   */
+  async changePassword(
+    userId: string,
+    dto: { currentPassword: string; newPassword: string },
+    meta: { ip?: string | null; userAgent?: string | null; keepSessionId?: string } = {},
+  ) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new UnauthorizedException('User not found');
+
+    const ok = await verifyPassword(dto.currentPassword, user.passwordHash).catch(() => ({
+      valid: false,
+      needsMigration: false,
+    }));
+    if (!ok.valid) {
+      await this.audit.log({
+        action: 'PASSWORD_CHANGE_FAILED',
+        category: 'AUTH',
+        result: 'FAILURE',
+        actorId: user.id,
+        actorEmail: user.email,
+        ip: meta.ip,
+        detail: { reason: 'BAD_CURRENT_PASSWORD' },
+      });
+      throw new BadRequestException({ message: 'Current password is incorrect', code: 'INVALID_PASSWORD' });
+    }
+
+    const policy = await this.policyService.getPolicy();
+    this.policyService.assertPasswordStrength(dto.newPassword, policy, {
+      email: user.email,
+      name: user.name,
+    });
+
+    // 新旧不能相同 + 不得复用最近 N 次
+    const history = await this.prisma.passwordHistory.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take: Math.max(policy.password.historyCount, 1),
+      select: { passwordHash: true },
+    });
+    const candidates = [user.passwordHash, ...history.map((h) => h.passwordHash)];
+    const reuseLimit = policy.password.historyCount > 0 ? policy.password.historyCount + 1 : 1;
+    for (const prev of candidates.slice(0, reuseLimit)) {
+      const same = await verifyPassword(dto.newPassword, prev).catch(() => ({ valid: false }));
+      if (same.valid) {
+        throw new BadRequestException({
+          message: 'Password was used recently',
+          code: 'PASSWORD_POLICY_VIOLATION',
+          issues: ['REUSED_RECENT'],
+        });
+      }
+    }
+
+    const newHash = await hashPassword(dto.newPassword);
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          passwordHash: newHash,
+          passwordChangedAt: new Date(),
+          refreshTokenHash: null,
+          failedLoginCount: 0,
+          lockedUntil: null,
+        },
+      }),
+      this.prisma.passwordHistory.create({ data: { userId, passwordHash: user.passwordHash } }),
+    ]);
+
+    // 踢掉其它会话（当前会话保留，避免改完密码立刻被登出）
+    const sessions = await this.prisma.session.findMany({
+      where: { userId, revokedAt: null, ...(meta.keepSessionId ? { id: { not: meta.keepSessionId } } : {}) },
+      select: { id: true },
+    });
+    for (const s of sessions) await this.sessionService.revoke(s.id, 'PASSWORD_CHANGED');
+
+    await this.audit.log({
+      action: 'PASSWORD_CHANGED',
+      category: 'AUTH',
+      actorId: user.id,
+      actorEmail: user.email,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      detail: { revokedSessions: sessions.length },
+    });
+
+    return { success: true, revokedSessions: sessions.length };
   }
 
   async refresh(refreshToken: string) {
     const tokenHash = hashRefreshToken(refreshToken);
+    const policy = await this.policyService.getPolicy();
 
-    const user = await this.prisma.user.findFirst({
+    // 新模型：refresh token 绑定在会话上，按 hash 精确定位会话（多设备互不干扰）
+    const session = await this.prisma.session.findUnique({
       where: { refreshTokenHash: tokenHash },
+      include: { user: true },
     });
+    if (session) {
+      if (session.revokedAt) {
+        throw new UnauthorizedException('Session has been revoked');
+      }
+      const alive = await this.sessionService.validate(session.id, policy);
+      if (!alive) {
+        throw new UnauthorizedException('Session expired');
+      }
+      if (session.user.active === false) {
+        throw new UnauthorizedException('Account is disabled. Contact your administrator.');
+      }
+      const tokens = await this.generateTokens(session.user.id, session.user.email, {
+        expectedTokenHash: tokenHash,
+        sessionId: session.id,
+      });
+      return { user: this.sanitizeUser(session.user), ...tokens };
+    }
+
+    // 兼容升级前签发的 refresh token（只挂在 user 上、没有会话）
+    const user = await this.prisma.user.findFirst({ where: { refreshTokenHash: tokenHash } });
     if (!user) {
       // Token unknown: either forged or a replayed old token whose hash was
       // already rotated away. Rotation is enforced atomically below, so a
       // replayed token can never succeed twice.
       throw new UnauthorizedException('Invalid refresh token');
     }
-
-    // 账号被禁用：刷新 token 也拒绝（使现有会话在 token 过期前也无法续期）
     if (user.active === false) {
       throw new UnauthorizedException('Account is disabled. Contact your administrator.');
     }
 
-    const tokens = await this.generateTokens(user.id, user.email, tokenHash);
+    const sessionId = await this.sessionService.create(user.id, {});
+    const tokens = await this.generateTokens(user.id, user.email, {
+      expectedTokenHash: tokenHash,
+      sessionId,
+    });
     return { user: this.sanitizeUser(user), ...tokens };
   }
 
@@ -367,11 +675,17 @@ export class AuthService {
       where: { id: userId },
       data: { refreshTokenHash: null },
     });
+    await this.sessionService.revokeAllForUser(userId);
   }
 
   /** F-01：凭 refresh token（cookie）撤销会话——access token 已过期时也能注销 */
   async logoutByRefreshToken(refreshToken: string) {
     const tokenHash = hashRefreshToken(refreshToken);
+    const session = await this.prisma.session.findUnique({
+      where: { refreshTokenHash: tokenHash },
+      select: { id: true },
+    });
+    if (session) await this.sessionService.revoke(session.id, 'LOGOUT');
     await this.prisma.user.updateMany({
       where: { refreshTokenHash: tokenHash },
       data: { refreshTokenHash: null },
@@ -391,31 +705,59 @@ export class AuthService {
     return this.sanitizeUser(user);
   }
 
-  private async generateTokens(userId: string, email: string, expectedTokenHash?: string) {
-    const payload = { sub: userId, email };
-
-    const accessToken = this.jwtService.sign(payload);
-
-    // Opaque refresh token, stored hashed. Rotation is an atomic
-    // compare-and-swap: the update only succeeds if the stored hash still
-    // matches the presented token, so concurrent replays race for a single
-    // slot — only one wins, the others get 401.
+  /**
+   * 签发 access + refresh。
+   *
+   * - access token 带 `sid`（会话 ID）：后续请求由 JwtStrategy 校验会话是否仍有效，
+   *   实现空闲/绝对超时与"改密即踢下线"（JWT 本身无法撤回）
+   * - refresh token 不透明、DB 只存 sha256，轮换是原子 CAS：
+   *   带上 expectedTokenHash 时，只有库里仍是这个旧 hash 才更新成功 → 并发重放只能赢一次
+   * - refresh hash 同时写到 user（兼容旧逻辑）与 session（按 token 精确定位会话）
+   */
+  private async generateTokens(
+    userId: string,
+    email: string,
+    opts: { expectedTokenHash?: string; sessionId?: string } = {},
+  ) {
     const refreshToken = generateRefreshToken();
     const refreshTokenHash = hashRefreshToken(refreshToken);
 
-    const updated = await this.prisma.user.updateMany({
-      where: { id: userId, ...(expectedTokenHash ? { refreshTokenHash: expectedTokenHash } : {}) },
-      data: { refreshTokenHash },
+    await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.user.updateMany({
+        where: {
+          id: userId,
+          ...(opts.expectedTokenHash ? { refreshTokenHash: opts.expectedTokenHash } : {}),
+        },
+        data: { refreshTokenHash },
+      });
+      if (updated.count === 0) {
+        throw new UnauthorizedException('Refresh token has already been used');
+      }
+      if (opts.sessionId) {
+        await tx.session.update({
+          where: { id: opts.sessionId },
+          data: { refreshTokenHash },
+        });
+      }
     });
-    if (updated.count === 0) {
-      throw new UnauthorizedException('Refresh token has already been used');
-    }
+
+    const payload = opts.sessionId
+      ? { sub: userId, email, sid: opts.sessionId }
+      : { sub: userId, email };
+    const accessToken = this.jwtService.sign(payload);
 
     return { accessToken, refreshToken };
   }
 
   private sanitizeUser(user: any) {
-    const { passwordHash, refreshTokenHash, ...safe } = user;
+    // 双因子密钥/恢复码绝不能随用户对象返回（响应里出现一次就等于泄漏）
+    const {
+      passwordHash,
+      refreshTokenHash,
+      totpSecret,
+      totpRecoveryCodes,
+      ...safe
+    } = user;
     return safe;
   }
 
@@ -424,6 +766,7 @@ export class AuthService {
    * 不要求密码，供 SsoService 回调完成后直接发 cookie。
    */
   async issueTokens(userId: string, email: string) {
-    return this.generateTokens(userId, email);
+    const sessionId = await this.sessionService.create(userId, { mfaVerified: false });
+    return this.generateTokens(userId, email, { sessionId });
   }
 }

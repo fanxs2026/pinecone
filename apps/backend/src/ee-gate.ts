@@ -23,11 +23,13 @@ const EE_MODULE_PATHS: string[] = [
   '@ee/sso/sso.module',
   '@ee/scim/scim.module',
   '@ee/audit/audit.module',
-  '@ee/github/github.module',
+  // 2026-12-05：代码仓库集成（GitHub/GitLab/Gitee）已下沉社区版
+  // （src/modules/integrations/vcs），此处不再加载，避免 /vcs 路由重复注册。
   '@ee/webhooks/webhooks.module',
   '@ee/webhook-inbound/webhook-inbound.module',
   '@ee/ci/ci.module',
-  '@ee/api-tokens/api-tokens.module',
+  // 2026-12-05：API Token 管理已下沉社区版（src/modules/api-tokens），
+  // MCP Server 依赖它；此处不再加载，避免重复路由。
   '@ee/teams/teams.module',
   '@ee/trash/trash.module',
   // AI 模块已于 2026-12-01 移入主仓库（社区版开放），此处不再列出。

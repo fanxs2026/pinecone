@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Lock, KeyRound, MailPlus, Trash2, Copy, Power, Users, ChevronDown } from 'lucide-react';
+import { Lock, KeyRound, MailPlus, Trash2, Copy, Power, Users, ChevronDown, ShieldOff } from 'lucide-react';
 
 /**
  * 防抖 hook：搜索框输入即时更新本地 state（不丢光标），
@@ -156,6 +156,19 @@ export function AccessControlPanel() {
       invalidate();
     },
     onError: (e: any) => showToast(e?.response?.data?.message || t('userStatusFailed')),
+  });
+
+  // 平台管理员重置某用户的双因子（换手机/验证器丢失的唯一出路）
+  const resetMfaMut = useMutation({
+    mutationFn: (id: string) => registrationAdminApi.resetUserMfa(id),
+    onSuccess: (r: any) => {
+      const d = r?.data;
+      showToast(
+        d?.alreadyDisabled ? t('mfaResetAlready') : t('mfaResetDone', { n: d?.revokedSessions ?? 0 }),
+      );
+      invalidate();
+    },
+    onError: (e: any) => showToast(e?.response?.data?.message || t('mfaResetFailed')),
   });
 
   const addWl = useMutation({
@@ -416,6 +429,11 @@ export function AccessControlPanel() {
                   <Badge variant={u.active ? 'default' : 'secondary'} className="text-[10px]">
                     {u.active ? t('userActive') : t('userDisabled')}
                   </Badge>
+                  {u.totpEnabled && (
+                    <Badge variant="outline" className="text-[10px]" title={t('mfaBoundHint')}>
+                      MFA
+                    </Badge>
+                  )}
                   <Button
                     size="sm"
                     variant={u.active ? 'outline' : 'default'}
@@ -425,6 +443,23 @@ export function AccessControlPanel() {
                     <Power className="mr-1 h-3 w-3" />
                     {u.active ? t('userDisable') : t('userEnable')}
                   </Button>
+                  {/* 只有已绑定 MFA 的用户才需要"重置"入口 */}
+                  {u.totpEnabled && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-muted-foreground"
+                      disabled={resetMfaMut.isPending}
+                      onClick={() => {
+                        if (window.confirm(t('mfaResetConfirm', { email: u.email }))) {
+                          resetMfaMut.mutate(u.id);
+                        }
+                      }}
+                    >
+                      <ShieldOff className="mr-1 h-3 w-3" />
+                      {t('mfaReset')}
+                    </Button>
+                  )}
                 </div>
               );
             }) : (

@@ -46,6 +46,14 @@ model User {
   avatar            String?
   active            Boolean  @default(true)
   isSystemAdmin     Boolean  @default(false) // Phase 2: 平台级管理员（审计/备份/全局管理面）
+  // --- 三级等保加固（2026-12-04）---
+  totpSecret        String?  // TOTP 密钥，AES-256-GCM 密文（secret-cipher），禁止明文落库
+  totpEnabled       Boolean  @default(false)
+  totpRecoveryCodes String[] @default([]) // 恢复码 sha256 哈希（一次性消费）
+  totpEnrolledAt    DateTime?
+  passwordChangedAt DateTime? // 口令有效期起点；空 = 视为建号时间
+  failedLoginCount  Int      @default(0) // 连续失败计数（达阈值锁定）
+  lockedUntil       DateTime? // 锁定截止时间
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
@@ -83,9 +91,14 @@ model User {
   dashboardsCreated   Dashboard[]        @relation("DashboardCreator")
   reportSubscriptionsCreated ReportSubscription[] @relation("ReportSubscriptionCreator")
   installedPluginsCreated InstalledPlugin[] @relation("PluginInstaller")
+  slackConnectionsCreated SlackConnection[] @relation("SlackConnectionCreator")
   kbPageLinksCreated KbPageLink[]       @relation("KbPageLinkCreator")
   kbPageVersionsEdited KbPageVersion[]  @relation("KbPageVersionEditor")
   savedViewsCreated  SavedView[]        @relation("SavedViewCreator")
+  // --- 三级等保加固（2026-12-04）---
+  passwordHistory    PasswordHistory[]
+  sessions           Session[]
+  auditLogs          AuditLog[]         @relation("AuditActor")
 
   @@map("users")
 }
@@ -157,6 +170,7 @@ model Workspace {
   kbPageLinks       KbPageLink[]
   savedViews        SavedView[]
   aiSetting         WorkspaceAiSetting?
+  slackConnection   SlackConnection?
 
   @@map("workspaces")
 }
@@ -608,6 +622,10 @@ model GithubConfig {
   provider      String   @default("GITHUB") // GITHUB | GITLAB | GITEE（多 VCS 入站，P1-C）
   repoFullName  String
   webhookSecret String   // AES-GCM 密文（secret-cipher）；创建时明文仅返回一次
+  // 2026-12-05 入站下沉社区版 + 出站回写：API Token（AES-GCM 密文，可空 = 只入站不出站）
+  accessTokenEnc String?
+  // 状态映射（可选）：{ "prMerged": "DONE", "prOpened": "IN_PROGRESS" }
+  statusMap     Json?
   enabled       Boolean  @default(true)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -677,8 +695,33 @@ model GithubLink {
   workspace Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   config    GithubConfig @relation(fields: [configId], references: [id], onDelete: Cascade)
 
+  // 2026-12-05 幂等约束：同一 commit/PR 对同一实体只留一条（重投事件不会重复）
+  @@unique([configId, githubType, commitSha, entityId], map: "github_links_config_commit_entity_key")
+  @@unique([configId, githubType, prNumber, entityId], map: "github_links_config_pr_entity_key")
   @@index([workspaceId, entityType, entityId])
   @@map("github_links")
+}
+
+// ===== Slack 双向集成（2026-12-05）=====
+// 一个 Slack 团队绑定一个 Pinecone 工作区（teamId 唯一，入站按 team_id 反查）。
+// botToken / signingSecret 均 AES-256-GCM 密文；signingSecret 可空 → 回退 env SLACK_SIGNING_SECRET。
+model SlackConnection {
+  id               String   @id @default(uuid()) @db.Uuid
+  workspaceId      String   @unique @db.Uuid
+  teamId           String   @unique
+  teamName         String?
+  botTokenEnc      String
+  signingSecretEnc String?
+  defaultChannelId String?
+  enabled          Boolean  @default(true)
+  createdById      String   @db.Uuid
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy User      @relation("SlackConnectionCreator", fields: [createdById], references: [id])
+
+  @@map("slack_connections")
 }
 
 // ===== 访客分享（P2-⑭：无账号通过分享链接只读查看实体）=====
@@ -1528,4 +1571,70 @@ model SavedView {
   @@unique([workspaceId, entityType, name])
   @@index([workspaceId, entityType])
   @@map("saved_views")
+}
+
+// ============================================================
+// 三级等保加固（2026-12-04）：口令历史 / 会话 / 审计日志
+// ============================================================
+
+/// 口令历史（等保 8.1.4.1：不得使用最近 N 次用过的口令）
+model PasswordHistory {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @db.Uuid
+  passwordHash String
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("password_history")
+}
+
+/// 登录会话（等保 8.1.4.3：空闲超时 + 绝对超时 + 主动注销）
+/// access token 携带 sid，每次请求校验会话状态；不再是"签出去就管不了"。
+model Session {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @db.Uuid
+  ip          String?
+  userAgent   String?
+  mfaVerified Boolean   @default(false)
+  /// 该会话当前的 refresh token（sha256）。轮换时原子替换，用于按 token 精确定位会话。
+  refreshTokenHash String? @unique
+  createdAt   DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  revokedAt   DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([lastSeenAt])
+  @@map("sessions")
+}
+
+/// 审计日志（等保 8.1.4.3：独立留存、防删改、留存≥6 个月）
+/// 防篡改：hash = sha256(prevHash | at | actor | action | target | result | detail)
+/// 全链以 pg advisory lock 串行写入，避免并发分叉。
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  seq        Int      @unique @default(autoincrement())
+  at         DateTime @default(now())
+  actorId    String?  @db.Uuid
+  actorEmail String?
+  action     String
+  category   String   @default("AUTH") // AUTH | ADMIN | DATA | SYSTEM
+  targetType String?
+  targetId   String?
+  result     String   @default("SUCCESS") // SUCCESS | FAILURE
+  ip         String?
+  userAgent  String?
+  detail     Json?
+  prevHash   String?
+  hash       String
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([at])
+  @@index([actorId, at])
+  @@index([category, at])
+  @@map("audit_logs")
 }

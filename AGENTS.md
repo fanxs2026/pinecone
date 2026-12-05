@@ -108,6 +108,21 @@ All entity routes scoped under workspace:
 
 Auth, Workspaces, Ideas, Releases, Features, Stories, Supports, Workflows, TimeTracking, Realtime (Socket.IO), Activities, Comments, Relations, Uploads.
 
+### Security hardening（三级等保，2026-12-04）
+
+三个模块，别重复实现：
+
+- `modules/security/` — `SecurityPolicyService`（口令强度/有效期/锁定、会话超时、MFA 档位，存 `settings` 表 key=`security.policy`）、`SessionService`（access token 带 `sid`，请求时校验会话）、`MfaService`（TOTP 绑定/校验/恢复码）。**只提供 service，不挂路由**（避免与 AuditModule 循环依赖）。
+- `modules/security/security-admin.controller.ts` + `security-admin.module.ts` — `GET/PUT /admin/security/policy`（SystemAdminGuard）。
+- `modules/audit/` — `AuditService`（哈希链写入 + `GET /admin/audit/{logs,verify}` + `POST /admin/audit/archive`）。
+
+关键实现约定（踩过的坑）：
+
+- 口令哈希用 `common/utils/password.ts`（scrypt，兼容 bcrypt）。**不要在别处再写一份**——MfaService 曾用 `bcrypt.compare` 校验 scrypt 口令，导致"双因子永远关不掉"。
+- 审计链串行化用 `$executeRawUnsafe('SELECT pg_advisory_xact_lock($1::bigint)')`：`$queryRaw` 会因该函数返回 `void` 而报 `UnsupportedNativeDataType`（P2010）；参数必须 `::bigint`，否则匹配到 `(int,int)` 重载报函数不存在。
+- `mfaToken` 与 access token 同签名密钥，`JwtStrategy` / `kb-collab` / `realtime.gateway` 都必须拒绝带 `scope` 的 token，否则双因子可被绕过。
+- 新增 Nest 类时 typecheck 查不出 `@Injectable()` 缺失（运行期才会 `this.xxx undefined`），改完必须看一眼启动日志或跑冒烟。
+
 ### Guards (in `common/guards/`)
 
 - `JwtAuthGuard` — requires valid JWT access token

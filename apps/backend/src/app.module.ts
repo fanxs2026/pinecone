@@ -25,9 +25,17 @@ import { KnowledgeBaseModule } from './modules/knowledge-base/knowledge-base.mod
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { TodoItemsModule } from './modules/todo-items/todo-items.module';
 import { RegistrationAdminModule } from './modules/registration-admin/registration-admin.module';
+import { AuditModule } from './modules/audit/audit.module';
+import { SecurityAdminModule } from './modules/security/security-admin.module';
+import { SecurityModule } from './modules/security/security.module';
+import { MfaEnforcementGuard } from './common/guards/mfa-enforcement.guard';
 import { EventsModule } from './modules/events/events.module';
 import { TestCasesModule } from './modules/test-cases/test-cases.module';
 import { MarketplaceModule } from './modules/marketplace/marketplace.module';
+import { IntegrationsModule } from './modules/integrations/integrations.module';
+import { ApiTokensModule } from './modules/api-tokens/api-tokens.module';
+import { McpModule } from './modules/mcp/mcp.module';
+import { QueryModule } from './modules/query/query.module';
 import { ImportsModule } from './modules/imports/imports.module';
 import { TestAutomationModule } from './modules/test-automation/test-automation.module';
 import { TestPlansModule } from './modules/test-plans/test-plans.module';
@@ -58,6 +66,14 @@ import { getEnterpriseModules } from './ee-gate';
     ActivitiesModule, CommentsModule, RelationsModule, AiModule, SupportsModule,
     UploadsModule, KnowledgeBaseModule, DashboardModule, TodoItemsModule, RegistrationAdminModule,
     EventsModule, TestCasesModule, MarketplaceModule, ImportsModule, TestAutomationModule, SprintsModule, SearchModule, ReportsModule, DashboardsModule, ShareModule, VotesModule, ScoresModule, ThemesModule, FeedbackPortalModule, NotificationsModule, TelemetryModule, TestPlansModule, AutomationModule, CustomFieldsModule, SavedViewsModule,
+    // 出站集成统一分发器（2026-12-05）：单消费者 + 插件/Git/Slack 订阅者
+    IntegrationsModule,
+    // API Token 管理（下沉社区版）+ MCP Server
+    ApiTokensModule, McpModule,
+    // 结构化查询：is:open assignee:me overdue:true（2026-12-05）
+    QueryModule,
+    // 三级等保加固（2026-12-04）：审计日志 + 平台安全策略管理面
+    AuditModule, SecurityAdminModule, SecurityModule,
     // 企业版模块：社区版（默认）下 getEnterpriseModules() 返回空数组，编译产物不含企业实现
     ...getEnterpriseModules(),
   ],
@@ -72,6 +88,9 @@ import { getEnterpriseModules } from './ee-gate';
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     // 企业版功能开关（社区版部署 → 标记 @EnterpriseFeature 的端点 403）
     { provide: APP_GUARD, useClass: EnterpriseFeatureGuard },
+    // 双因子强制（等保 8.1.4.2）：策略要求绑定但用户未绑 → 除"绑定 MFA/自救"类端点外全 403。
+    // 必须在 JwtAuthGuard 之后（依赖 req.user 与 totpEnabled）。
+    { provide: APP_GUARD, useClass: MfaEnforcementGuard },
   ],
 })
 export class AppModule {}

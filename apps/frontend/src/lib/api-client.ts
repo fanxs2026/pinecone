@@ -154,6 +154,11 @@ export const registrationAdminApi = {
     apiClient.get<RegistrationPage<AdminUser>>('/registration-admin/users', { params }),
   setUserActive: (id: string, active: boolean) =>
     apiClient.patch(`/registration-admin/users/${id}/status`, { active }),
+  /** 平台管理员重置某用户的 TOTP 双因子（会同时踢掉该用户全部会话） */
+  resetUserMfa: (id: string) =>
+    apiClient.post<{ ok: boolean; alreadyDisabled: boolean; revokedSessions: number }>(
+      `/registration-admin/users/${id}/mfa/reset`,
+    ),
 };
 
 // Admin user (registration-admin)
@@ -162,6 +167,8 @@ export interface AdminUser {
   email: string;
   name?: string | null;
   active: boolean;
+  /** 是否已绑定 TOTP 双因子（决定要不要显示「重置 MFA」） */
+  totpEnabled?: boolean;
   createdAt: string;
   _count?: { workspaceMembers: number; createdIdeas: number };
 }
@@ -928,6 +935,9 @@ export interface GithubConfigSummary {
   provider: VcsProvider;
   repoFullName: string;
   enabled: boolean;
+  /** 是否已配置出站 API Token（2026-12-05 下沉社区版后支持） */
+  hasAccessToken?: boolean;
+  statusMap?: Record<string, string> | null;
   createdAt: string;
   _count?: { links: number };
 }
@@ -951,13 +961,106 @@ export interface GithubConfigCreated {
   webhookUrl: string;
 }
 export const githubApi = {
-  configs: (wsId: string) => apiClient.get<GithubConfigSummary[]>(`/workspaces/${wsId}/github/configs`),
-  addConfig: (wsId: string, repoFullName: string, provider: VcsProvider = 'GITHUB') =>
-    apiClient.post<GithubConfigCreated>(`/workspaces/${wsId}/github/configs`, { repoFullName, provider }),
+  configs: (wsId: string) => apiClient.get<GithubConfigSummary[]>(`/workspaces/${wsId}/vcs/configs`),
+  addConfig: (
+    wsId: string,
+    repoFullName: string,
+    provider: VcsProvider = 'GITHUB',
+    accessToken?: string,
+  ) =>
+    apiClient.post<GithubConfigCreated>(`/workspaces/${wsId}/vcs/configs`, {
+      repoFullName,
+      provider,
+      ...(accessToken?.trim() ? { accessToken: accessToken.trim() } : {}),
+    }),
+  updateConfig: (
+    wsId: string,
+    id: string,
+    data: { enabled?: boolean; accessToken?: string; clearAccessToken?: boolean },
+  ) => apiClient.patch<GithubConfigSummary>(`/workspaces/${wsId}/vcs/configs/${id}`, data),
   removeConfig: (wsId: string, id: string) =>
-    apiClient.delete(`/workspaces/${wsId}/github/configs/${id}`),
+    apiClient.delete(`/workspaces/${wsId}/vcs/configs/${id}`),
   links: (wsId: string, entityType: string, entityId: string) =>
-    apiClient.get<GithubLinkItem[]>(`/workspaces/${wsId}/github/links`, { params: { entityType, entityId } }),
+    apiClient.get<GithubLinkItem[]>(`/workspaces/${wsId}/vcs/links`, { params: { entityType, entityId } }),
+};
+
+// Slack 双向集成（2026-12-05）
+export interface SlackConfigView {
+  configured: boolean;
+  enabled: boolean;
+  teamId: string | null;
+  teamName: string | null;
+  defaultChannelId: string | null;
+  hasBotToken: boolean;
+  hasSigningSecret: boolean;
+}
+export interface SaveSlackConfigInput {
+  teamId: string;
+  teamName?: string;
+  botToken?: string;
+  signingSecret?: string;
+  clearSigningSecret?: boolean;
+  defaultChannelId?: string;
+  enabled?: boolean;
+}
+export const slackApi = {
+  config: (wsId: string) => apiClient.get<SlackConfigView>(`/workspaces/${wsId}/slack/config`),
+  save: (wsId: string, data: SaveSlackConfigInput) =>
+    apiClient.put<SlackConfigView>(`/workspaces/${wsId}/slack/config`, data),
+  remove: (wsId: string) => apiClient.delete(`/workspaces/${wsId}/slack/config`),
+};
+
+// API Token（MCP / CI 程序化访问，2026-12-05 下沉社区版）
+export interface ApiTokenItem {
+  id: string;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  createdAt: string;
+}
+export interface ApiTokenCreated {
+  token: string;
+  id: string;
+  name: string;
+  prefix: string;
+  expiresAt: string | null;
+}
+export const apiTokensApi = {
+  list: (wsId: string) => apiClient.get<ApiTokenItem[]>(`/workspaces/${wsId}/api-tokens`),
+  create: (wsId: string, data: { name: string; expiresInDays?: number; scopes?: string[] }) =>
+    apiClient.post<ApiTokenCreated>(`/workspaces/${wsId}/api-tokens`, data),
+  revoke: (wsId: string, id: string) =>
+    apiClient.delete(`/workspaces/${wsId}/api-tokens/${id}`),
+};
+
+// 结构化查询（DSL，2026-12-05）
+export interface QueryResultItem {
+  entityType: 'STORY' | 'FEATURE' | 'SUPPORT' | 'IDEA';
+  id: string;
+  code: string | null;
+  title: string;
+  status: string;
+  assigneeId?: string | null;
+  assigneeName?: string | null;
+  dueDate?: string | null;
+  priority?: string;
+  severity?: string | null;
+  updatedAt: string;
+}
+export interface QueryResponse {
+  total: number;
+  items: QueryResultItem[];
+  warnings: string[];
+  parseErrors: string[];
+}
+export const queryApi = {
+  run: (wsId: string, dsl: string, limit?: number) =>
+    apiClient.post<QueryResponse>(`/workspaces/${wsId}/query`, {
+      dsl,
+      ...(limit ? { limit } : {}),
+    }),
 };
 
 // Sprint 迭代（P1-① 迭代规划 + Backlog）
@@ -1467,7 +1570,69 @@ export const aiApi = {
     apiClient.post<AiWeeklyReport>(`/workspaces/${wsId}/ai/weekly-report`, range ?? {}),
   kbAsk: (wsId: string, question: string) =>
     apiClient.post<KbAskResult>(`/workspaces/${wsId}/ai/kb-ask`, { question }),
+  ask: (wsId: string, question: string) =>
+    apiClient.post<AiAskResult>(`/workspaces/${wsId}/ai/ask`, { question }),
+  buildPreview: (wsId: string, instruction: string) =>
+    apiClient.post<AiBuildPreview>(`/workspaces/${wsId}/ai/build/preview`, { instruction }),
+  buildExecute: (wsId: string, previewToken: string) =>
+    apiClient.post<AiBuildExecuteResult>(`/workspaces/${wsId}/ai/build/execute`, { previewToken }),
 };
+
+// 工作区统一问答（实体 + KB，2026-12-05）
+export interface AiAskEntity {
+  entityType: string;
+  id: string;
+  code: string | null;
+  title: string;
+  status: string | null;
+}
+export interface AiAskKb {
+  pageId: string;
+  title: string;
+  slug: string;
+  excerpt: string;
+}
+export interface AiAskResult {
+  source: 'llm' | 'no-key' | 'degraded' | 'empty';
+  /** qa = 语义问答；query = 结构化查询（2026-12-05） */
+  mode?: 'qa' | 'query';
+  answer: string;
+  entities: AiAskEntity[];
+  kb: AiAskKb[];
+  appliedFilter?: Record<string, unknown>;
+  filterSummary?: string;
+  warnings?: string[];
+  queryTotal?: number;
+}
+
+// AI Build（预览 → 确认 → 执行）
+export interface AiBuildAction {
+  op: 'create_story' | 'update_status';
+  title?: string;
+  description?: string;
+  featureCode?: string;
+  entityType?: string;
+  entityCode?: string;
+  status?: string;
+}
+export interface AiBuildPreview {
+  source: 'llm' | 'no-key' | 'empty' | 'invalid';
+  actions: AiBuildAction[];
+  warnings: string[];
+  previewToken: string | null;
+  expiresAt: string | null;
+  message?: string;
+}
+export interface AiBuildExecuteResult {
+  summary: { total: number; succeeded: number; failed: number };
+  results: Array<{
+    index: number;
+    ok: boolean;
+    message: string;
+    code?: string | null;
+    entityId?: string;
+  }>;
+}
 
 /** 工作区级 AI 配置（BYO Endpoint，2026-12-01） */
 export interface AiConfigView {

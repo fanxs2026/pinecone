@@ -4,9 +4,37 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { Prisma } from '../../generated/client';
 import { llmEnabled, callLlm, extractJson } from '../../common/llm';
 import { AiConfigService } from './ai-config.service';
+import { SearchService } from '../search/search.service';
+import { EntityQueryService } from '../query/entity-query.service';
+import {
+  ENTITY_KINDS,
+  EntityKind,
+  EntityQueryFilter,
+  QuerySort,
+} from '../query/entity-query.types';
+import { SUPPORT_SEVERITIES } from '../../common/constants/entity-statuses';
 
 /** 模糊检索只扫正文前段：KB 内容上限 8MB，全量 ILIKE 会让 PG 扫爆（拼 context 也只取 3000 字） */
 const KB_SEARCH_SCAN_CHARS = 20_000;
+
+/** 工作区统一问答返回（qa：语义问答；query：结构化查询） */
+export interface AskWorkspaceResult {
+  source: 'llm' | 'no-key' | 'degraded' | 'empty';
+  mode: 'qa' | 'query';
+  answer: string;
+  entities: Array<{
+    entityType: string;
+    id: string;
+    code: string | null;
+    title: string;
+    status: string | null;
+  }>;
+  kb: Array<{ pageId: string; title: string; slug: string; excerpt: string }>;
+  appliedFilter?: EntityQueryFilter;
+  filterSummary?: string;
+  warnings?: string[];
+  queryTotal?: number;
+}
 
 /**
  * AI 摘要 + 增强能力（聚类 / 洞察 / 周报 / 拆解 / 知识库问答）。
@@ -22,6 +50,8 @@ export class AiService {
   constructor(
     private prisma: PrismaService,
     private aiConfig: AiConfigService,
+    private search: SearchService,
+    private entityQuery: EntityQueryService,
   ) {}
 
   // ===== 上下文收集 =====
@@ -494,6 +524,295 @@ export class AiService {
   }
 
   /**
+   * 结构化意图的粗判：宁可漏判走语义问答，也不要误判把文档问题当查询。
+   * 命中后仍由模型生成 filter，这里只决定"要不要尝试"。
+   */
+  private looksStructured(q: string): boolean {
+    return /(逾期|过期|未完成|待办|进行中|已完成|多少|几个|哪些|负责人|分配给|到期|本周|今天|优先级|\bP[1-5]\b)/i.test(
+      q,
+    );
+  }
+
+  /**
+   * 自然语言 → 白名单 filter → 确定性查询（2026-12-05）。
+   *
+   * LLM 只负责"翻译"，不生成 where/SQL；值全部经 normalizeFilter 校验。
+   * 任何一步失败都返回 null，由调用方降级到语义问答。
+   */
+  private async tryStructuredQuery(
+    workspaceId: string,
+    q: string,
+    role: string | undefined,
+    userId: string,
+  ) {
+    const cfg = await this.aiConfig.getRunConfig(workspaceId);
+    if (!llmEnabled(cfg)) return null;
+
+    const res = await callLlm(
+      [
+        '把用户问题转换成实体查询条件 JSON。可用字段：',
+        'entityTypes: ["STORY"|"FEATURE"|"SUPPORT"|"IDEA"]',
+        'state: "open"|"done"|"blocked"',
+        'assignee: "me" 或邮箱',
+        'overdue: true|false',
+        'dueWithinDays / updatedWithinDays: 整数（天）',
+        'priority: ["P1".."P5"]（仅 STORY/FEATURE 有）',
+        'severity: ["CRITICAL"|"MAJOR"|"MINOR"|"TRIVIAL"]（仅 SUPPORT 有）',
+        'text: 关键词',
+        'limit: 1-100',
+        'sort: "dueDate"|"updatedAt"|"priority"',
+        '规则：不确定的字段直接省略；"我"→assignee:"me"；"未完成/待办/进行中"→state:"open"；"已完成"→state:"done"；',
+        '只输出 JSON，不要解释、不要 markdown。',
+      ].join('\n'),
+      q,
+      { json: true, maxTokens: 400 },
+      cfg,
+    );
+    if (!res.ok) return null;
+
+    const raw = extractJson<Record<string, unknown>>(res.text);
+    if (!raw) return null;
+    const filter = this.normalizeFilter(raw);
+    if (!filter) return null;
+
+    const result = await this.entityQuery.run(workspaceId, filter, {
+      userId,
+      role: role ?? 'VIEWER',
+    });
+
+    return {
+      source: 'llm' as const,
+      mode: 'query' as const,
+      answer: this.formatQueryAnswer(result.total, result.items as any[]),
+      entities: (result.items as any[]).map((i) => ({
+        entityType: i.entityType,
+        id: i.id,
+        code: i.code,
+        title: i.title,
+        status: i.status,
+      })),
+      kb: [],
+      appliedFilter: filter,
+      filterSummary: this.describeFilter(filter),
+      warnings: result.warnings,
+      queryTotal: result.total,
+    };
+  }
+
+  /** LLM 输出 → 白名单 filter；识别不出任何条件时返回 null（不查全量） */
+  private normalizeFilter(raw: Record<string, unknown>): EntityQueryFilter | null {
+    const f: EntityQueryFilter = {};
+
+    const types = Array.isArray(raw.entityTypes)
+      ? raw.entityTypes.map((t) => String(t).toUpperCase())
+      : [];
+    const okTypes = types.filter((t) => ENTITY_KINDS.includes(t as EntityKind)) as EntityKind[];
+    if (okTypes.length) f.entityTypes = okTypes;
+
+    const state = String(raw.state ?? '').toLowerCase();
+    if (state === 'open' || state === 'done' || state === 'blocked') f.state = state;
+
+    if (typeof raw.assignee === 'string' && raw.assignee.trim()) {
+      f.assignee = raw.assignee.trim().slice(0, 200);
+    }
+    if (raw.overdue === true) f.overdue = true;
+
+    const days = (v: unknown) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 1 && n <= 365 ? Math.floor(n) : undefined;
+    };
+    const due = days(raw.dueWithinDays);
+    if (due) f.dueWithinDays = due;
+    const updated = days(raw.updatedWithinDays);
+    if (updated) f.updatedWithinDays = updated;
+
+    const priorities = Array.isArray(raw.priority)
+      ? raw.priority.map((p) => String(p).toUpperCase()).filter((p) => /^P[1-5]$/.test(p))
+      : [];
+    if (priorities.length) f.priority = priorities;
+
+    const allowedSeverity = SUPPORT_SEVERITIES as readonly string[];
+    const severities = Array.isArray(raw.severity)
+      ? raw.severity.map((s) => String(s).toUpperCase()).filter((s) => allowedSeverity.includes(s))
+      : [];
+    if (severities.length) f.severity = severities;
+
+    if (typeof raw.text === 'string' && raw.text.trim()) f.text = raw.text.trim().slice(0, 100);
+
+    const limit = Number(raw.limit);
+    if (Number.isFinite(limit) && limit >= 1) f.limit = Math.min(100, Math.floor(limit));
+
+    const sort = String(raw.sort ?? '');
+    if (sort === 'dueDate' || sort === 'updatedAt' || sort === 'priority') {
+      f.sort = sort as QuerySort;
+    }
+
+    if (Object.keys(f).length === 0) return null;
+    return f;
+  }
+
+  /** 把 filter 翻译成人话，前端直接展示"理解为：…" */
+  private describeFilter(f: EntityQueryFilter): string {
+    const parts: string[] = [];
+    if (f.entityTypes?.length) parts.push(f.entityTypes.join(' / '));
+    if (f.state === 'open') parts.push('未完成');
+    if (f.state === 'done') parts.push('已完成');
+    if (f.state === 'blocked') parts.push('阻塞中');
+    if (f.status?.length) parts.push(`状态 ${f.status.join('/')}`);
+    if (f.overdue) parts.push('已逾期');
+    if (f.dueWithinDays) parts.push(`${f.dueWithinDays} 天内到期`);
+    if (f.updatedWithinDays) parts.push(`${f.updatedWithinDays} 天内更新`);
+    if (f.assignee === 'me') parts.push('负责人=我');
+    else if (f.assignee) parts.push(`负责人=${f.assignee}`);
+    if (f.priority?.length) parts.push(`优先级 ${f.priority.join('/')}`);
+    if (f.severity?.length) parts.push(`严重度 ${f.severity.join('/')}`);
+    if (f.text) parts.push(`关键词「${f.text}」`);
+    return parts.join(' · ') || '全部';
+  }
+
+  private formatQueryAnswer(total: number, items: Array<{ code?: string | null; title?: string; status?: string; dueDate?: string | null }>): string {
+    if (total === 0) return '没有符合条件的实体。可以放宽条件（比如去掉「逾期」或换一个负责人）。';
+    const preview = items
+      .slice(0, 5)
+      .map((i) => {
+        const due = i.dueDate ? `，到期 ${i.dueDate}` : '';
+        return `${i.code ?? i.title ?? ''}（${i.status ?? '?'}${due}）`;
+      })
+      .join('、');
+    return `共找到 ${total} 条，展示前 ${Math.min(items.length, 5)} 条：${preview}。`;
+  }
+
+  // ===== 工作区统一问答（实体 + 知识库，2026-12-05）=====
+
+  /**
+   * 工作区感知问答（决策 3 的 Ask 部分）。
+   *
+   * 与 askKb 的区别：召回范围从「仅知识库」扩到「实体 + 知识库」，
+   * 能回答“我有哪些逾期任务”“这个缺陷关联哪个功能”。
+   *
+   * 安全：
+   * - 实体召回复用 SearchService（含团队隔离）
+   * - KB 召回复用 searchKbPages（PRIVATE 按角色过滤）
+   * - 上下文只发 code/title/status/片段，不发 email 等 PII
+   */
+  async askWorkspace(
+    workspaceId: string,
+    question: string,
+    role?: string,
+    userId?: string,
+  ): Promise<AskWorkspaceResult> {
+    if (!question?.trim()) throw new BadRequestException('Question is required');
+    const q = question.trim();
+
+    // 1) 结构化意图：让模型把问题转成白名单 filter，走确定性查询（2026-12-05）
+    if (userId && this.looksStructured(q)) {
+      const structured = await this.tryStructuredQuery(workspaceId, q, role, userId);
+      if (structured) return structured;
+    }
+
+    // 2) 语义问答：实体 + 知识库召回
+    const [entityRows, fuzzyRows, pages] = await Promise.all([
+      userId
+        ? this.search
+            .globalSearch(workspaceId, q, { userId, role: role ?? 'VIEWER' })
+            .then((r) => r.results ?? [])
+            .catch(() => [])
+        : Promise.resolve([]),
+      // 整句命中率低（"登录相关的任务现在什么状态" 在 title 里不存在），
+      // 用 2-gram 片段再召回一次，中文场景提升明显
+      this.searchEntitiesByGrams(workspaceId, q).catch(() => []),
+      this.searchKbPages(workspaceId, q, role, 4),
+    ]);
+
+    const seen = new Set<string>();
+    const merged = [...(entityRows as any[]), ...(fuzzyRows as any[])].filter((e) => {
+      const key = `${e.entityType}:${e.id}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+
+    const entities = merged.slice(0, 12).map((e) => ({
+      entityType: e.entityType,
+      id: e.id,
+      code: e.code ?? null,
+      title: e.title,
+      status: e.status ?? null,
+    }));
+    const kb = pages.map((p: any) => ({
+      pageId: p.id,
+      title: p.title,
+      slug: p.slug,
+      excerpt: String(p.contentText ?? '')
+        .replace(/\s+/g, ' ')
+        .slice(0, 200),
+    }));
+
+    if (entities.length === 0 && kb.length === 0) {
+      return {
+        source: 'empty' as const,
+        mode: 'qa' as const,
+        answer: '没有找到与问题相关的实体或知识库内容。换个关键词，或先在知识库补充文档。',
+        entities,
+        kb,
+      };
+    }
+
+    const cfg = await this.aiConfig.getRunConfig(workspaceId);
+    if (!llmEnabled(cfg)) {
+      return {
+        source: 'no-key' as const,
+        mode: 'qa' as const,
+        answer: '当前工作区尚未配置 AI 服务，以下是检索到的相关内容。',
+        entities,
+        kb,
+      };
+    }
+
+    const context = [
+      entities.length
+        ? '【实体】\n' +
+          entities
+            .map(
+              (e) => `- [${e.entityType}] ${e.code ?? ''} ${e.title}（状态：${e.status ?? '未知'}）`,
+            )
+            .join('\n')
+        : '',
+      pages.length
+        ? '【知识库】\n' +
+          pages
+            .map(
+              (p: any, i: number) =>
+                `[页面${i + 1}]《${p.title}》\n${String(p.contentText ?? '').slice(0, 2000)}`,
+            )
+            .join('\n\n')
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const res = await callLlm(
+      '你是 Pinecone 产品管理平台的工作区问答助手。只依据提供的实体列表与知识库内容回答；' +
+        '回答时用实体编号（如 PIN-T-3）和页面标题标注依据；内容不足就直接说"没有足够信息"，不要编造。' +
+        '用中文简洁作答，可用 markdown 列表。',
+      `用户问题：${q}\n\n${context}`,
+      { maxTokens: 900 },
+      cfg,
+    );
+
+    if (res.ok) {
+      return { source: 'llm' as const, mode: 'qa' as const, answer: res.text, entities, kb };
+    }
+    return {
+      source: 'degraded' as const,
+        mode: 'qa' as const,
+      answer: `AI 调用失败（${res.reason ?? 'unknown'}），以下是检索到的相关内容。`,
+      entities,
+      kb,
+    };
+  }
+
+  /**
    * 中文检索的关键词切片。
    *
    * PostgreSQL 的 simple 分词器不做中文切词：整段连续汉字会成为一个 lexeme，
@@ -515,6 +834,99 @@ export class AiService {
       if (grams.size >= 24) break;
     }
     return [...grams].slice(0, 24);
+  }
+
+  /**
+   * 实体片段召回（2-gram）：补 Prisma `contains` 整句匹配的不足。
+   *
+   * 中文问题里往往带"现在/什么状态/相关的"等修饰，整句在 title 里不存在；
+   * 切成 2-gram 后按命中数排序，并设 20% 阈值滤掉单字偶合（与 KB 检索同口径）。
+   */
+  private async searchEntitiesByGrams(workspaceId: string, query: string, take = 12) {
+    // 中文虚词组成的 gram（"的任""什么""现在"）只会制造噪音并把阈值抬高，先剔掉
+    const STOP_CHARS = /[的了是在有和与什么怎哪吗呢吧啊我你他它这那]/;
+    const STOP_GRAMS = new Set(['现在', '可以', '需要', '是否', '相关', '一个', '这个', '那个']);
+    const grams = this.buildSearchGrams(query)
+      .filter((g) => g.trim().length >= 2 && !STOP_CHARS.test(g) && !STOP_GRAMS.has(g))
+      .slice(0, 8);
+    if (grams.length === 0) return [];
+
+    // 业务实体常把关键信息写在描述里（如 PINECONE-T-3 标题无"登录"、描述有），
+    // 只搜 title/code 会漏召回。但"任务/状态"这类泛词若也搜描述，会命中几百条
+    // 把真正相关的实体挤出 top N —— 泛词只搜标题/编号，描述只匹配高区分度词。
+    const GENERIC = new Set(['任务', '状态', '需求', '功能', '缺陷', '问题', '看板', '项目']);
+    const strongGrams = grams.filter((g) => !GENERIC.has(g));
+    const or = [
+      ...grams.flatMap((g) => [
+        { title: { contains: g, mode: 'insensitive' as const } },
+        { code: { contains: g, mode: 'insensitive' as const } },
+      ]),
+      ...strongGrams.map((g) => ({ description: { contains: g, mode: 'insensitive' as const } })),
+    ];
+
+    const select = {
+      id: true,
+      code: true,
+      title: true,
+      status: true,
+      description: true,
+    } as const;
+
+    const [stories, ideas, features, supports] = await Promise.all([
+      this.prisma.story.findMany({
+        where: { workspaceId, deletedAt: null, OR: or },
+        select,
+        orderBy: { updatedAt: 'desc' },
+        take: 30,
+      }),
+      this.prisma.idea.findMany({
+        where: { workspaceId, deletedAt: null, OR: or },
+        select,
+        orderBy: { updatedAt: 'desc' },
+        take: 30,
+      }),
+      this.prisma.feature.findMany({
+        where: { workspaceId, deletedAt: null, OR: or },
+        select,
+        orderBy: { updatedAt: 'desc' },
+        take: 30,
+      }),
+      this.prisma.support.findMany({
+        where: { workspaceId, deletedAt: null, OR: or },
+        select,
+        orderBy: { updatedAt: 'desc' },
+        take: 30,
+      }),
+    ]);
+
+    const rows = [
+      ...stories.map((s) => ({ entityType: 'STORY', ...s })),
+      ...ideas.map((i) => ({ entityType: 'IDEA', ...i })),
+      ...features.map((f) => ({ entityType: 'FEATURE', ...f })),
+      ...supports.map((s) => ({ entityType: 'SUPPORT', ...s })),
+    ];
+
+    // 标题/编号命中权重 2，描述命中权重 1（避免描述里的偶然词盖过标题）
+    const minHits = Math.max(1, Math.round(grams.length * 0.2));
+    return rows
+      .map((r) => {
+        const head = `${r.title ?? ''} ${r.code ?? ''}`.toLowerCase();
+        const body = String(r.description ?? '').toLowerCase();
+        const score = grams.reduce(
+          (acc, g) => {
+            const key = g.toLowerCase();
+            if (head.includes(key)) return acc + 2;
+            if (body.includes(key)) return acc + 1;
+            return acc;
+          },
+          0,
+        );
+        return { ...r, _score: score };
+      })
+      .filter((r) => r._score >= minHits)
+      .sort((a, b) => b._score - a._score)
+      .slice(0, take)
+      .map(({ _score, description, ...rest }) => rest);
   }
 
   /**

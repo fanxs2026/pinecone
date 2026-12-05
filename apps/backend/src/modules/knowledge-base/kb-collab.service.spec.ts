@@ -13,7 +13,9 @@ describe('KbCollabService.authorizeCollab (I13)', () => {
       kbPage: { findUnique: jest.fn() },
       workspaceMember: { findFirst: jest.fn() },
     };
-    service = new KbCollabService({} as any, prisma);
+    // 后两个依赖（SessionService / SecurityPolicyService）只在 WS 握手路径用到，
+    // 本套用例只测 authorizeCollab，传空实现即可。
+    service = new KbCollabService({} as any, prisma, {} as any, {} as any);
   });
 
   it('rejects when page does not exist', async () => {

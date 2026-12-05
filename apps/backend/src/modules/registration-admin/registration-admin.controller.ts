@@ -122,4 +122,16 @@ export class RegistrationAdminController {
     this.service.assertAdmin(req.user!);
     return this.service.setUserActive(id, dto.active, req.user!.id);
   }
+
+  /**
+   * 重置某用户的双因子（换手机 / 验证器丢失 / 恢复码用尽时的唯一出路）。
+   * 幂等：用户本来没绑定也返回成功，只是 alreadyDisabled=true。
+   * 副作用：撤销该用户全部会话（重置本身是安全事件）。
+   */
+  @Post('users/:id/mfa/reset')
+  @ApiOperation({ summary: 'Reset a user TOTP enrollment (admin recovery path)' })
+  resetUserMfa(@Param('id') id: string, @Req() req: AuthedRequest) {
+    this.service.assertAdmin(req.user!);
+    return this.service.resetUserMfa(id, req.user!.id);
+  }
 }

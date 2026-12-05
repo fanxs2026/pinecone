@@ -1,6 +1,8 @@
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SessionService } from '../security/session.service';
+import { SecurityPolicyService } from '../security/security-policy.service';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { createServer as createHttpsServer } from 'https';
@@ -70,6 +72,8 @@ export class KbCollabService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private jwtService: JwtService,
     private prisma: PrismaService,
+    private sessionService: SessionService,
+    private policyService: SecurityPolicyService,
   ) {}
 
   /** I13 WS 房间授权：pageId → 归属工作区 → 成员校验（防跨工作区越权） */
@@ -159,9 +163,12 @@ export class KbCollabService implements OnModuleInit, OnModuleDestroy {
         conn.close(4000, 'missing docName');
         return;
       }
-      let payload: { sub?: string; userId?: string } | null = null;
+      let payload: { sub?: string; userId?: string; scope?: string; sid?: string } | null = null;
       try {
-        payload = this.jwtService.verify<{ sub?: string; userId?: string }>(token || '');
+        payload = this.jwtService.verify<{ sub?: string; userId?: string; scope?: string; sid?: string }>(token || '');
+        // 登录第二步的 mfaToken 与 access token 同密钥，必须拒绝：
+        // 否则"只过了密码没过第二因子"的人能拿它连协同房间。
+        if (payload?.scope) throw new Error('token scope not allowed');
       } catch {
         conn.close(4001, 'unauthorized');
         return;
@@ -169,20 +176,49 @@ export class KbCollabService implements OnModuleInit, OnModuleDestroy {
       // I13 WS 房间授权（2026-08-18 P2）：docName=pageId → 校验 KB page 归属工作区 + 成员身份，
       // 修复跨工作区越权（A 工作区用户已知 pageId 即可 join 其它工作区页面协同）
       const userId = payload?.sub || payload?.userId;
-      void this.authorizeCollab(userId, docName)
-        .then((ok) => {
-          if (!ok) {
-            conn.close(4003, 'forbidden');
-            return;
-          }
-          // docName 即 pageId（房间隔离），y-websocket 自动按 URL docName 分组
-          // I3 协同态持久化：由全局 setPersistence（bindState）恢复 + 增量落盘
-          setupWSConnection(conn, req, { gc: true });
-        })
-        .catch((e) => {
-          this.logger.warn(`kb-collab authorize failed for ${docName}: ${e?.message}`);
-          conn.close(4002, 'error');
-        });
+      const sessionId = payload?.sid;
+      void (async () => {
+        // 会话校验（等保 8.1.4.3）：协同通道是可写的，不能只验签名。
+        // 没有 sid（升级前签发的 token）或会话已过期/被撤销（改密踢下线）→ 拒绝。
+        if (!sessionId) {
+          conn.close(4001, 'session required');
+          return;
+        }
+        const policy = await this.policyService.getPolicy();
+        if (!(await this.sessionService.validate(sessionId, policy))) {
+          conn.close(4001, 'session expired');
+          return;
+        }
+        if (!(await this.authorizeCollab(userId, docName))) {
+          conn.close(4003, 'forbidden');
+          return;
+        }
+        // docName 即 pageId（房间隔离），y-websocket 自动按 URL docName 分组
+        // I3 协同态持久化：由全局 setPersistence（bindState）恢复 + 增量落盘
+        setupWSConnection(conn, req, { gc: true });
+
+        // 长连接不会自己感知会话失效：每 60s 复查一次，撤销/超时立即断开，
+        // 否则"改密踢下线"对协同通道形同虚设。
+        const recheck = setInterval(() => {
+          this.sessionService
+            .validate(sessionId, policy)
+            .then((alive) => {
+              if (!alive) {
+                clearInterval(recheck);
+                try {
+                  conn.close(4001, 'session expired');
+                } catch {
+                  /* 已断开 */
+                }
+              }
+            })
+            .catch(() => undefined);
+        }, 60_000);
+        conn.on('close', () => clearInterval(recheck));
+      })().catch((e) => {
+        this.logger.warn(`kb-collab authorize failed for ${docName}: ${e?.message}`);
+        conn.close(4002, 'error');
+      });
     });
     this.wss.on('listening', () => {
       this.logger.log(`KB collab ws listening on :${port}/kb-collab`);

@@ -991,6 +991,21 @@ function buildReadmeZh() {
     '修改 .env 后必须重启后端才生效。',
   ]);
 
+  step('双因子认证与紧急救援', [
+    '双因子（TOTP）默认关闭。用户在「设置 → 账号安全」自行绑定；',
+    '管理员可在「设置 → 系统管理 → 安全策略」把强制档位改成全员强制。',
+    '',
+    '手机丢了、恢复码也用完，或者唯一的平台管理员被锁在门外时，',
+    '管理后台的「重置 MFA」按钮需要先登录，此时用不了。',
+    '在解压目录执行下面命令（不需要登录，直接读写数据库）：',
+    '',
+    '    node\\node.exe scripts\\reset-mfa.js --list',
+    '    node\\node.exe scripts\\reset-mfa.js --email=someone@example.com',
+    '',
+    '  加 --dry-run 先只看不改。每次执行都会写入审计记录。',
+    '  完整说明见 docs\\USER-GUIDE.md。',
+  ]);
+
   return [
     'Pinecone - ' +
       (EDITION === 'ee' ? '企业版' : '社区版') +
@@ -1113,6 +1128,19 @@ function writeLaunchers() {
   fs.copyFileSync(
     path.join(__dirname, 'portable', 'link-ee.js'),
     path.join(STAGE, 'bin', 'link-ee.js')
+  );
+  // 双因子救援脚本（手机丢失 / 唯一管理员锁死时的服务器端兜底）。
+  // 放在 scripts/ 下而不是 bin/，是为了与源码仓库的手册（docs/USER-GUIDE.md）保持一致路径。
+  ensureDir(path.join(STAGE, 'scripts'));
+  fs.copyFileSync(
+    path.join(__dirname, 'reset-mfa.js'),
+    path.join(STAGE, 'scripts', 'reset-mfa.js')
+  );
+  // 功能手册随包分发：客户现场断网也能查双因子、安全策略、审计、救援脚本的用法。
+  ensureDir(path.join(STAGE, 'docs'));
+  fs.copyFileSync(
+    path.join(ROOT, 'docs', 'USER-GUIDE.md'),
+    path.join(STAGE, 'docs', 'USER-GUIDE.md')
   );
 
   // First-run database setup: schema.sql stays a plain auditable file, the

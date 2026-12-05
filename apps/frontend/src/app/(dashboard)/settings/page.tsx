@@ -22,10 +22,14 @@ import { ScimConfigPanel } from '@/components/scim-config-panel';
 import { WebhookConfigPanel } from '@/components/webhook-config-panel';
 import { MarketplacePanel } from '@/components/marketplace-panel';
 import { AdminAuditPanel } from '@/components/admin-audit-panel';
+import { SecurityPanel } from '@/components/security-panel';
+import { AdminSecurityPanel } from '@/components/admin-security-panel';
 import { WorkflowConfigPanel } from '@/components/workflow-config-panel';
 import { AutomationConfigPanel } from '@/components/automation-config-panel';
 import { TeamConfigPanel } from '@/components/team-config-panel';
 import { GithubConfigPanel } from '@/components/github-config-panel';
+import { SlackConfigPanel } from '@/components/slack-config-panel';
+import { ApiTokenPanel } from '@/components/api-token-panel';
 import { UnderlineTabs } from '@/components/underline-tabs';
 import { FeedbackConfigPanel } from '@/components/feedback-config-panel';
 import { SmtpConfigPanel } from '@/components/smtp-config-panel';
@@ -156,6 +160,8 @@ export default function SettingsPage() {
           { key: 'members', label: t('tabMembers') },
           { key: 'access', label: t('tabAccess') },
           { key: 'feedback', label: t('tabFeedback') },
+          // 三级等保：个人安全（双因子/改密/会话），所有登录用户可见
+          { key: 'security', label: t('tabSecurity') },
           ...(isEnterprise ? [{ key: 'sso', label: t('tabSso') }] : []),
           ...(isEnterprise ? [{ key: 'webhook', label: t('tabWebhook') }] : []),
           { key: 'workflow', label: t('tabWorkflow') },
@@ -163,7 +169,10 @@ export default function SettingsPage() {
           { key: 'marketplace', label: t('tabMarketplace') },
           ...(isEnterprise ? [{ key: 'automation', label: t('tabAutomation') }] : []),
           ...(isEnterprise ? [{ key: 'team', label: t('tabTeam') }] : []),
-          ...(isEnterprise ? [{ key: 'github', label: t('tabGithub') }] : []),
+          // 2026-12-05：代码仓库集成下沉社区版，不再按版本隐藏
+          { key: 'github', label: t('tabGithub') },
+          { key: 'slack', label: t('tabSlack') },
+          { key: 'apiTokens', label: t('tabApiTokens') },
           { key: 'smtp', label: t('tabSmtp') },
           { key: 'ai', label: t('tabAi') },
           ...(currentUser?.isSystemAdmin ? [{ key: 'admin', label: t('tabAdmin') }] : []),
@@ -363,6 +372,12 @@ export default function SettingsPage() {
         <GithubConfigPanel workspaceId={workspaceId} />
       )}
 
+      {/* 页签：Slack 双向集成（命令 + 状态通知） */}
+      {activeTab === 'slack' && <SlackConfigPanel workspaceId={workspaceId} />}
+
+      {/* 页签：API Token（MCP / CI 程序化访问） */}
+      {activeTab === 'apiTokens' && <ApiTokenPanel workspaceId={workspaceId} />}
+
       {/* 页签9：邮件服务 SMTP（平台级，REGISTRATION_ADMIN_EMAILS 可配） */}
       {activeTab === 'smtp' && (
         <SmtpConfigPanel />
@@ -377,6 +392,12 @@ export default function SettingsPage() {
       {activeTab === 'admin' && (
         <AdminAuditPanel isSystemAdmin={currentUser?.isSystemAdmin} />
       )}
+
+      {/* 页签：个人安全（双因子 / 改密 / 会话） */}
+      {activeTab === 'security' && <SecurityPanel />}
+
+      {/* 页签：平台安全策略 + 系统审计日志（仅平台管理员） */}
+      {activeTab === 'admin' && currentUser?.isSystemAdmin && <AdminSecurityPanel />}
     </div>
   );
 }

@@ -1,6 +1,8 @@
 import { Injectable, NotFoundException, ForbiddenException, ConflictException } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SessionService } from '../security/session.service';
+import { AuditService } from '../audit/audit.service';
 import { getEffectiveRegistrationMode } from '../../common/config/registration-mode';
 import { isPlatformAdmin } from '../../common/config/platform-admin';
 import { AddWhitelistDto, CreateInviteCodeDto, UpdateInviteCodeDto } from './dto/registration-admin.dto';
@@ -12,7 +14,11 @@ import { AddWhitelistDto, CreateInviteCodeDto, UpdateInviteCodeDto } from './dto
  */
 @Injectable()
 export class RegistrationAdminService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private sessionService: SessionService,
+    private audit: AuditService,
+  ) {}
 
   private isAdmin(user: { id: string; email: string; isSystemAdmin?: boolean }): boolean {
     // 数据库标记（首个注册用户自动授予）或 env 邮箱名单，任一成立即可
@@ -127,6 +133,8 @@ export class RegistrationAdminService {
       email: true,
       name: true,
       active: true,
+      // 供管理面展示"该用户是否已绑双因子"，从而决定要不要给「重置 MFA」按钮
+      totpEnabled: true,
       createdAt: true,
       _count: { select: { workspaceMembers: true, createdIdeas: true } },
     } as const;
@@ -154,5 +162,49 @@ export class RegistrationAdminService {
       data: { active },
       select: { id: true, email: true, name: true, active: true },
     });
+  }
+
+  /**
+   * 平台管理员重置某用户的 TOTP 双因子（换手机、验证器丢失、恢复码也用完时的唯一出路）。
+   *
+   * 三个动作缺一不可：
+   * 1. 清空 totpSecret / 恢复码 → 该用户下次登录只用密码
+   * 2. **撤销该用户全部会话** → 重置是安全事件，旧登录态一律失效，防止"被重置的正是攻击者会话"
+   * 3. 写审计 → 谁在什么时候重置了谁，测评时要能查
+   */
+  async resetUserMfa(userId: string, operatorId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, totpEnabled: true },
+    });
+    if (!user) throw new NotFoundException('User not found');
+
+    if (!user.totpEnabled) {
+      // 幂等：没绑定的用户重复点也不报错，前端只提示"本来就未启用"
+      return { ok: true, alreadyDisabled: true, revokedSessions: 0 };
+    }
+
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        totpEnabled: false,
+        totpSecret: null,
+        totpRecoveryCodes: [],
+        totpEnrolledAt: null,
+      },
+    });
+
+    const revokedSessions = await this.sessionService.revokeAllForUser(userId);
+
+    await this.audit.log({
+      action: 'MFA_RESET_BY_ADMIN',
+      category: 'ADMIN',
+      actorId: operatorId,
+      targetType: 'USER',
+      targetId: userId,
+      detail: { targetEmail: user.email, revokedSessions },
+    });
+
+    return { ok: true, alreadyDisabled: false, revokedSessions };
   }
 }
