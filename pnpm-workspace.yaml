@@ -78,6 +78,15 @@ overrides:
   # effect <=3.22.0 Schema.TemplateLiteral ReDoS（@prisma/config 传递）→ 3.22.1
   effect: '3.22.1'
   # 前端构建链（devDeps）：postcss 源映射路径穿越 / nanoid 生成器死循环 / vite launch-editor 绕过
-  postcss: '8.5.18'
+  # 2026-12-05 审计 P3：postcss 8.5.18 本身已进 advisory（GHSA-6g55-p6wh-862q 修复不完整，
+  # 受影响 <=8.5.22）→ 抬到 8.5.34。同属 8.5.x patch，Tailwind v4 的 PostCSS 插件无 API 变化。
+  postcss: '8.5.34'
+  # 2026-12-05 审计 P3：uuid <11.1.1 缺 buffer 边界检查。唯一消费者是 exceljs，
+  # 用法为 `const { v4 } = require('uuid')`——uuid 11 的 CJS 导出仍提供 v4，且不走带 buf 的分支。
+  # 实测：override 后 xlsx 导出与全部测试通过（否则回退到 8.x）。
+  uuid: '11.1.1'
+  # 2026-12-05 审计 P3：terser <5.51.3 会通过 sourcemap 的 sourcesContent 泄漏源码。
+  # 只出现在构建链（vite / terser-webpack-plugin），5.5x patch 内升级，无配置变化。
+  terser: '5.51.3'
   nanoid: '3.3.18'
   vite: '7.3.7'

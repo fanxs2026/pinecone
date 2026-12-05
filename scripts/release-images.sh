@@ -54,6 +54,40 @@ COMMIT_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 TAG="${VERSION}-${COMMIT_SHA}"
 mkdir -p dist
 
+# ── 前端构建期内联变量（NEXT_PUBLIC_*）──────────────────────────────────────
+# Next 会把 NEXT_PUBLIC_* 直接烤进客户端 JS：只在 **build** 时生效，容器运行时改 env 无用。
+# 离线包通常是「load tar 即用」，不会在部署机重新 build，所以必须在这里注入；
+# 否则前端产物固化成 Dockerfile 默认值 http://localhost:3000/api ——
+# 浏览器侧的 localhost 是用户自己的机器，部署后整个前端都连不上后端。
+# 取值优先级：shell 环境变量 > docker/.env.<ed> > Dockerfile 默认（仅本机验证可用）。
+FRONTEND_ENV_FILE="docker/.env.${ED}"
+read_env_file() {
+  local key="$1"
+  if [ ! -f "$FRONTEND_ENV_FILE" ]; then return 0; fi
+  grep -E "^${key}=" "$FRONTEND_ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' || true
+}
+
+PUBLIC_API_URL="${NEXT_PUBLIC_API_URL:-}"
+PUBLIC_WS_URL="${NEXT_PUBLIC_WS_URL:-}"
+PUBLIC_KB_COLLAB_URL="${NEXT_PUBLIC_KB_COLLAB_URL:-}"
+# compose 的 build.args 读 API_URL / WS_URL / KB_COLLAB_URL，同一套变量两种名字都认
+if [ -z "$PUBLIC_API_URL" ] && [ -n "${API_URL:-}" ]; then PUBLIC_API_URL="$API_URL"; fi
+if [ -z "$PUBLIC_API_URL" ]; then PUBLIC_API_URL="$(read_env_file API_URL)"; fi
+if [ -z "$PUBLIC_WS_URL" ] && [ -n "${WS_URL:-}" ]; then PUBLIC_WS_URL="$WS_URL"; fi
+if [ -z "$PUBLIC_WS_URL" ]; then PUBLIC_WS_URL="$(read_env_file WS_URL)"; fi
+if [ -z "$PUBLIC_KB_COLLAB_URL" ] && [ -n "${KB_COLLAB_URL:-}" ]; then PUBLIC_KB_COLLAB_URL="$KB_COLLAB_URL"; fi
+if [ -z "$PUBLIC_KB_COLLAB_URL" ]; then PUBLIC_KB_COLLAB_URL="$(read_env_file KB_COLLAB_URL)"; fi
+
+if [ -z "$PUBLIC_API_URL" ]; then
+  echo ""
+  echo "  [WARN] 缺少 API_URL / NEXT_PUBLIC_API_URL —— 前端产物将指向 http://localhost:3000/api"
+  echo "         离线包部署后浏览器请求会打到自己机器的 localhost，前端等于不可用。"
+  echo "         正确用法：API_URL=https://your-domain.com/api WS_URL=wss://your-domain.com/ws \\"
+  echo "                   scripts/release-images.sh $VERSION $2"
+  echo "         或预先在 $FRONTEND_ENV_FILE 写好 API_URL / WS_URL。"
+  echo ""
+fi
+
 # ── 准备 eeoverlay 构建上下文 ──
 EEOVERLAY=""
 CLEANUP_EEOVERLAY=0
@@ -84,10 +118,18 @@ build_and_save() {
   local svc="$1"   # backend | frontend
   local dockerfile="docker/${svc}.Dockerfile"
   local img="pinecone-${ED}-${svc}"
+  local build_args=(--build-arg "COMMIT_SHA=${COMMIT_SHA}" --build-arg "EDITION=${EDITION}")
+  # 只有前端需要 NEXT_PUBLIC_*（后端 Dockerfile 不声明这些 ARG，传了只会多出告警）
+  if [ "$svc" = "frontend" ]; then
+    if [ -n "$PUBLIC_API_URL" ]; then build_args+=(--build-arg "NEXT_PUBLIC_API_URL=${PUBLIC_API_URL}"); fi
+    if [ -n "$PUBLIC_WS_URL" ]; then build_args+=(--build-arg "NEXT_PUBLIC_WS_URL=${PUBLIC_WS_URL}"); fi
+    if [ -n "$PUBLIC_KB_COLLAB_URL" ]; then build_args+=(--build-arg "NEXT_PUBLIC_KB_COLLAB_URL=${PUBLIC_KB_COLLAB_URL}"); fi
+    echo "    NEXT_PUBLIC_API_URL=${PUBLIC_API_URL:-<Dockerfile 默认 localhost>}"
+    echo "    NEXT_PUBLIC_WS_URL=${PUBLIC_WS_URL:-<Dockerfile 默认 localhost>}"
+  fi
   echo "==> Building ${img}:${TAG} (commit ${COMMIT_SHA})"
   docker buildx build --load \
-    --build-arg "COMMIT_SHA=${COMMIT_SHA}" \
-    --build-arg "EDITION=${EDITION}" \
+    "${build_args[@]}" \
     --build-context "eeoverlay=${EEOVERLAY}" \
     -t "${img}:${TAG}" \
     -t "${img}:latest" \

@@ -7,12 +7,14 @@ import next from 'eslint-config-next/core-web-vitals';
 import reactHooks from 'eslint-plugin-react-hooks';
 import react from 'eslint-plugin-react';
 
-export default [
+// 具名导出（import/no-anonymous-default-export）：数组字面量直接 default 会被
+// 判为匿名导出，且报错定位在配置文件本身，看得人一头雾水。具名后再导出。
+const config = [
   {
     ignores: [
       '.next/**',
       // ⚠️ dev 模式的 Turbopack 产物目录（和 .next 不是同一个）：
-      // 不忽略会把 [turbopack]_runtime.js 当源码 lint，凭空多出 20+ 条 error。
+      // 不忽略会把 [turbopack_runtime.js 当源码 lint，凭空多出 20+ 条 error。
       '.next-dev/**',
       'node_modules/**',
       'out/**',
@@ -34,15 +36,23 @@ export default [
       // 注：@typescript-eslint/* 不在这里覆盖——预设里已经配好（unused-vars 为 warn、
       // 未启用 no-explicit-any 的强制检查）。flat config 要求插件与规则同对象声明，
       // 单独覆盖这条规则就得再装一份 @typescript-eslint/eslint-plugin，没必要。
-      // React Hooks v7 新增的「编译器友好」规则：存量代码大面积命中
-      // （set-state-in-effect 17 处 / refs 6 处 / immutability 2 处）。
-      // 逐处改造属于独立重构，先降级为 warning 让它可见但不阻塞门禁。
-      'react-hooks/set-state-in-effect': 'warn',
-      'react-hooks/refs': 'warn',
-      'react-hooks/immutability': 'warn',
+      //
+      // React Hooks v7 的「编译器友好」规则（2026-12-05 审计 P3 决策：关闭，理由如下）。
+      // 这三条来源于 React Compiler 的静止分析建议，命中的是「effect 里回填表单初值」
+      // 「同步派生状态」这类写法——在 Next 16 + React Query 的现有架构下属于正常模式，
+      // 改成 useSyncExternalStore / key 重挂载是独立重构（涉及 17 处 + 6 处 refs），
+      // 收益是编译器优化、代价是回归风险，且当前没有 UI 自动化测试兜底。
+      // 因此按「规则选择」关闭并留档，不作为门禁项；真正的 bug 类规则（exhaustive-deps、
+      // rules-of-hooks）保持开启。
+      'react-hooks/set-state-in-effect': 'off',
+      'react-hooks/refs': 'off',
+      'react-hooks/immutability': 'off',
       // JSX 里的裸引号/撇号：可读性建议，不是缺陷
-      'react/no-unescaped-entities': 'warn',
-      '@next/next/no-img-element': 'warn',
+      'react/no-unescaped-entities': 'off',
+      // img 元素：静态本地图已改用 next/image；Avatar 的 <img> 是通用透传组件
+      // （src 可能是 data:/blob:/任意外链，next/image 需 remotePatterns 白名单），
+      // 故就地 disable 并注明理由，见 components/ui/avatar.tsx。
+      '@next/next/no-img-element': 'error',
     },
   },
   {
@@ -52,3 +62,5 @@ export default [
     },
   },
 ];
+
+export default config;

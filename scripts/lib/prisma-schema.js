@@ -59,15 +59,21 @@ function parsePrisma(src) {
     d.expectIndexes = [];
     d.expectUniques = [];
     for (const a of d.attrs) {
-      const um = a.match(/^@@unique\(\[([^\]]+)\]/);
+      // 2026-12-05 审计 P2-2：必须优先采用 `map:` 指定的物理名。
+      // Prisma 的默认命名是 `{table}_{col}_{col}_key`，但 schema 里一旦写了
+      // `@@unique(..., map: "xxx")`，库里建出的就是 "xxx"。只按默认名比对会稳定误报
+      // （github_links 的两条唯一索引就是这样被判成「缺唯一约束」）。
+      const um = a.match(/^@@unique\(\[([^\]]+)\](?:\s*,\s*map:\s*"([^"]+)")?/);
       if (um) {
         const phys = um[1].split(',').map((s) => s.trim().replace(/\(.*\)$/, '')).map((n) => d.colMap[n] || n);
-        d.expectUniques.push({ name: d.table + '_' + phys.join('_') + '_key', cols: phys });
+        const named = um[2];
+        d.expectUniques.push({ name: named || d.table + '_' + phys.join('_') + '_key', cols: phys });
       }
-      const ixm = a.match(/^@@index\(\[([^\]]+)\]/);
+      const ixm = a.match(/^@@index\(\[([^\]]+)\](?:\s*,\s*map:\s*"([^"]+)")?/);
       if (ixm) {
         const phys = ixm[1].split(',').map((s) => s.trim().replace(/\(.*\)$/, '')).map((n) => d.colMap[n] || n);
-        d.expectIndexes.push({ name: d.table + '_' + phys.join('_') + '_idx', cols: phys });
+        const named = ixm[2];
+        d.expectIndexes.push({ name: named || d.table + '_' + phys.join('_') + '_idx', cols: phys });
       }
     }
     for (const f of d.columns) {

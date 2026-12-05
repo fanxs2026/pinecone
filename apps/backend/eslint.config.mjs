@@ -35,10 +35,17 @@ export default tseslint.config(
       // 代码里有大量刻意的 `any`（Prisma 动态模型名、(prisma as any)[model] 等），
       // 禁掉会变成噪音。用 no-unsafe-* 未开启 + 类型检查兜底（tsc --noEmit 是另一道门）。
       '@typescript-eslint/no-explicit-any': 'off',
-      // 未使用变量降级为 warning（历史遗留较多），下划线前缀视为有意占位
+      // 未使用变量降级为 warning（历史遗留较多），下划线前缀视为有意占位。
+      // ignoreRestSiblings：`const { passwordHash, ...safe } = user` 这种「解构剥离敏感字段」
+      // 是标准写法，剥离用的变量本来就不会再被引用——不设 true 会稳定误报 8 处。
       '@typescript-eslint/no-unused-vars': [
         'warn',
-        { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrors: 'none' },
+        {
+          argsIgnorePattern: '^_',
+          varsIgnorePattern: '^_',
+          caughtErrors: 'none',
+          ignoreRestSiblings: true,
+        },
       ],
       // NestJS 惯用法（空 DTO 类、declare 合并、装饰器元数据）会误报
       '@typescript-eslint/no-empty-object-type': 'off',
