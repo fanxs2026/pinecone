@@ -3,10 +3,10 @@
 > English is the primary language for this README. A Chinese version is available at [README.zh-CN.md](./README.zh-CN.md).
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.5-green.svg)]()
+[![Version](https://img.shields.io/badge/version-1.1.0-green.svg)]()
 [![CI](https://img.shields.io/badge/CI-passing-brightgreen.svg)]()
 
-Pinecone is an enterprise requirements management platform covering the full lifecycle of **Ideas, Features, Stories and Support tickets**, extended with a complete **product discovery layer (feedback portal / voting / theme aggregation / RICE·ICE priority scoring), a testing loop (cases / runs / plans / CI / manual walkthrough), an open platform (Webhooks / CSV import / generic CI ingestion), enterprise integration (SSO OIDC·SAML + SCIM provisioning), governance & security (audit / encrypted backup / recycle bin), and smart experience (AI capabilities / PWA / Gantt / public roadmap narrative)**. AI is available in the Community edition with per-workspace BYO configuration (each workspace supplies its own model endpoint and key).
+Pinecone is an enterprise requirements management platform covering the full lifecycle of **Ideas, Features, Stories and Support tickets**, extended with a complete **product discovery layer (feedback portal / voting / theme aggregation / RICE·ICE priority scoring), a testing loop (cases / runs / plans / CI / manual walkthrough), an open platform (MCP Server / Webhooks / Git & Slack two-way sync / CSV import / structured query DSL), enterprise integration (SSO OIDC·SAML + SCIM provisioning), governance & security (MFA / audit / encrypted backup / recycle bin), and smart experience (AI workspace Q&A / preview-then-confirm AI actions / PWA / Gantt / public roadmap narrative)**. AI is available in the Community edition with per-workspace BYO configuration (each workspace supplies its own model endpoint and key).
 
 ---
 
@@ -54,8 +54,13 @@ Pinecone is an enterprise requirements management platform covering the full lif
 - **Defect-fix tasks**: cloning a `Support[type=DEFECT]` auto-marks the new task as `Story[kind=DEFECT]` (red "defect" badge); tech-debt tasks marked `CHORE` (gray "tech-debt" badge).
 
 ### Open Platform
-- **Webhook**: endpoint management & event subscription (transactional outbox delivery + HMAC signature + replay protection + built-in auto-delivery loop + delivery history / manual resend).
-- **Generic CI result ingestion**: `POST /ci/results` dual-channel auth (HMAC signature / API Token), receives JUnit results and writes TestRun; supports **GitHub / GitLab / Gitee** inbound events (commit/PR ↔ entity linking).
+- **MCP Server**: `POST /api/mcp` (JSON-RPC 2.0) with five tools — search entities, get entity, search KB, create story, update status. Authenticated by workspace-scoped API tokens with scopes; every write is audited.
+- **Webhook**: endpoint management & event subscription; a single outbox dispatcher fans events out to plugin / Git / Slack subscribers (HMAC signature + replay protection + delivery history).
+- **Git two-way sync**: GitHub / GitLab / Gitee webhooks link commits & PRs to entities; PR merge auto-completes the linked task; status changes post comments back to the PR.
+- **Slack two-way**: `/pinecone create|help` slash command creates tasks; entity status changes notify a default channel (HMAC-signed callbacks).
+- **Generic CI result ingestion**: `POST /ci/results` dual-channel auth (HMAC signature / API Token), receives JUnit results and writes TestRun; supports **GitHub / GitLab / Gitee** inbound events.
+- **API Tokens**: available in Community; create / list / revoke with scopes (`mcp`, `mcp:read`, `mcp:write`, `ci:write`); plaintext shown once, only SHA-256 stored.
+- **Structured query DSL**: `is:open assignee:me overdue:true type:story` in Cmd+K, or natural language in Ask — both share one execution layer with workspace & team isolation.
 - **CSV import**: RFC4180 parsing + injection sanitization + value mapping + reference resolution + per-row error report.
 
 ### Enterprise & Governance
@@ -76,14 +81,15 @@ Pinecone follows an **Open Core** model: this public repository contains the **C
 | Product discovery (votes, themes, feedback portal, scoring RICE/ICE) | ✅ | ✅ |
 | CSV import & export (CSV / XLSX / PDF) | ✅ | ✅ |
 | Knowledge base (Tiptap collaboration) | ✅ | ✅ |
-| API (JWT + API Token scopes, webhook outbox) | ✅ | ✅ |
+| API (JWT + API Token scopes, webhook outbox, MCP Server, query DSL) | ✅ | ✅ |
 | SSO (OIDC / SAML 2.0) | — | ✅ |
 | SCIM 2.0 provisioning | — | ✅ |
-| Platform audit log & admin surface | — | ✅ |
+| Platform audit log & admin surface | ✅ | ✅ |
 | Encrypted backup (AES-256-GCM) & recycle bin | — | ✅ |
-| CI result ingestion (GitHub / GitLab / Gitee) | — | ✅ |
+| CI result ingestion (JUnit / GitHub·GitLab·Gitee inbound) | ✅ | ✅ |
+| Git & Slack two-way sync | ✅ | ✅ |
 | Automation rules engine | ✅ (engine) | ✅ (rule management UI) |
-| AI capabilities (summary / insights / weekly report / subtask breakdown / theme clustering / KB Q&A, BYO endpoint) | ✅ | ✅ |
+| AI capabilities (summary / insights / weekly report / subtask breakdown / theme clustering / KB Q&A / workspace Ask / preview-then-confirm Build, BYO endpoint) | ✅ | ✅ |
 | Enterprise licence (`PINE_LICENSE_KEY` env var) | — | ✅ |
 
 > Community deployments run with `PINE_EDITION=community` (default): enterprise endpoints return `403` and enterprise entries are hidden (opening the URL directly shows an "Enterprise feature" notice). Enterprise requires both `PINE_EDITION=enterprise` and a valid `PINE_LICENSE_KEY`; without a licence it falls back to Community automatically.
@@ -93,7 +99,7 @@ Pinecone follows an **Open Core** model: this public repository contains the **C
 Pinecone makes exactly one voluntary outbound request: the update check, a single `GET` of a **public** `version.json` manifest (mirror list in `.env.example`). No instance id, no usage data, no licence key and no entity content is transmitted. Turn it off with `DISABLE_UPDATE_CHECK=true`, or point `UPDATE_MANIFEST_URL` at your own mirror.
 
 ### Smart & UX
-- **AI capabilities (per-workspace BYO config)**: set your own OpenAI-compatible endpoint + model + API key under Settings → AI service (key encrypted at rest, only last 4 chars shown). Works with DeepSeek / Kimi / Zhipu / OpenAI / self-hosted gateway / local Ollama. Six capabilities: workspace & release summary, automated insights (rule engine + AI commentary), weekly report, subtask breakdown, feedback theme clustering, KB Q&A (retrieval + cited sources). **Every capability degrades gracefully** when unconfigured (template summary / rule results / search results) — never errors.
+- **AI capabilities (per-workspace BYO config)**: set your own OpenAI-compatible endpoint + model + API key under Settings → AI service (key encrypted at rest, only last 4 chars shown). Works with DeepSeek / Kimi / Zhipu / OpenAI / self-hosted gateway / local Ollama. Capabilities: workspace & release summary, automated insights, weekly report, subtask breakdown, feedback theme clustering, KB Q&A, **workspace Ask** (entity + KB retrieval with citations and natural-language structured queries), and **AI Build** (LLM generates an action plan → preview → confirm → one-time signed execution). **Every capability degrades gracefully** when unconfigured (template summary / rule results / search results) — never errors.
 - **PWA offline**: Service Worker precache + offline fallback, installable to desktop / phone.
 - **Draggable Gantt**: drag bars in the release plan view to adjust start/end, drag edges to stretch, drag diamonds to change milestone dates.
 - **Public roadmap sharing (NARRATIVE)**: a release cycle can generate a share token exposing a **narrative roadmap** (grouped by status + milestones + multi-release aggregation), with brandable title/color; voters receive in-app / email notifications on status changes.
@@ -395,8 +401,10 @@ scripts/release-images.sh <version> ce         # optional: self-built Docker ima
 | [Deployment Guide (CN)](deliverables/deployment-pinecone-CN.md) | 三选一：Windows 便携包 / Docker Compose 自建 / 源码 |
 | Portable package guide (shipped) | `README.txt` / `README_zh_cn.txt` inside the unzipped package — DB setup, start, first admin, upgrade, troubleshooting |
 | [Enterprise SSO Guide](deliverables/sso-enterprise-guide-1.0.0.md) | OIDC / SAML / SCIM IdP config cheat-sheet |
+| [User Manual 2.2 (source)](deliverables/docs/user-manual-2.2/README.md) | 18-chapter Chinese end-user manual, maintained in this repo and published in the in-product Knowledge Base |
+| [USER-GUIDE.md](docs/USER-GUIDE.md) | Single-file offline manual |
 
-> End-user manuals ship with the installation package (a full Chinese manual is also built into the in-product Knowledge Base); they are not kept in this repository.
+> The in-product Knowledge Base is the source of truth for manual content; `deliverables/docs/user-manual-2.2/` is its Markdown snapshot. Both are updated together.
 
 ---
 

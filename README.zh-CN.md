@@ -3,10 +3,10 @@
 > 中文版 README。英文主版请见 [README.md](./README.md)。
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.5-green.svg)]()
+[![Version](https://img.shields.io/badge/version-1.1.0-green.svg)]()
 [![CI](https://img.shields.io/badge/CI-passing-brightgreen.svg)]()
 
-Pinecone 是一个面向企业的需求管理平台，覆盖**需求、特性、任务、支持单**的全生命周期管理，并延伸出完整的**产品发现层（客户反馈门户 / 投票 / 主题聚合 / 优先级评分 RICE·ICE）、测试闭环（用例 / 执行 / 计划 / CI 集成 / 手动走查）、开放平台（Webhook / CSV 导入 / 通用 CI 回写）、企业集成（SSO OIDC·SAML + SCIM 预配）、治理安全（审计 / 加密备份 / 回收站）与智能化体验（AI 能力 / PWA / 甘特 / 公开路线图叙事）**。AI 能力已开放到社区版，采用工作区级 BYO 配置（每个工作区填自己的模型端点与 Key）。
+Pinecone 是一个面向企业的需求管理平台，覆盖**需求、特性、任务、支持单**的全生命周期管理，并延伸出完整的**产品发现层（客户反馈门户 / 投票 / 主题聚合 / 优先级评分 RICE·ICE）、测试闭环（用例 / 执行 / 计划 / CI 集成 / 手动走查）、开放平台（MCP Server / Webhook / Git 与 Slack 双向同步 / CSV 导入 / 结构化查询 DSL）、企业集成（SSO OIDC·SAML + SCIM 预配）、治理安全（MFA / 审计 / 加密备份 / 回收站）与智能化体验（AI 工作区问答 / 预览确认式 AI 执行 / PWA / 甘特 / 公开路线图叙事）**。AI 能力已开放到社区版，采用工作区级 BYO 配置（每个工作区填自己的模型端点与 Key）。
 
 ---
 
@@ -54,8 +54,13 @@ Pinecone 是一个面向企业的需求管理平台，覆盖**需求、特性、
 - **缺陷修复任务**：从 `Support[type=DEFECT]` 克隆的任务自动标记为 `Story[kind=DEFECT]`（红色「缺陷」徽标），技术债类任务标 `CHORE`（灰色「技术债」徽标）。
 
 ### 开放平台
-- **Webhook**：端点管理与事件订阅（outbox 事务投递 + HMAC 签名 + 防重放 + 内置自动投递循环 + 投递历史 / 手动重发）。
-- **通用 CI 结果回写**：`POST /ci/results` 双通道认证（HMAC 签名 / API Token），接收 JUnit 结果写 TestRun；支持 **GitHub / GitLab / Gitee** 入站事件（commit/PR 关联实体）。
+- **MCP Server**：`POST /api/mcp`（JSON-RPC 2.0），提供 5 个工具——搜索实体、读取实体、搜索知识库、创建任务、更新状态；用工作区级 API Token + scope 鉴权，写操作全部留痕审计。
+- **Webhook**：端点管理与事件订阅；单一 outbox 分发器把事件扇出给插件 / Git / Slack 订阅者（HMAC 签名 + 防重放 + 投递历史）。
+- **Git 双向同步**：GitHub / GitLab / Gitee webhook 把 commit / PR 关联到实体；PR 合并自动完成关联任务；实体状态变化回写 PR 评论。
+- **Slack 双向**：`/pinecone create|help` 命令创建任务；实体状态变更推送到默认频道（回调验签）。
+- **通用 CI 结果回写**：`POST /ci/results` 双通道认证（HMAC 签名 / API Token），接收 JUnit 结果写 TestRun；支持 **GitHub / GitLab / Gitee** 入站事件。
+- **API Token**：社区版即可创建 / 列表 / 吊销，支持 scope（`mcp` / `mcp:read` / `mcp:write` / `ci:write`）；明文只显示一次，库里只存 SHA-256。
+- **结构化查询 DSL**：Cmd+K 输入 `is:open assignee:me overdue:true type:story`，或在 Ask 里用自然语言提问——共用同一执行层，带工作区与团队隔离。
 - **CSV 导入**：RFC4180 解析 + 注入清洗 + 值映射 + 引用解析 + 行级错误报告。
 
 ### 企业集成与治理
@@ -76,14 +81,15 @@ Pinecone 采用 **Open Core** 模式：本公开仓库包含**社区版**（全�
 | 产品发现（投票、主题、反馈门户、RICE/ICE 评分） | ✅ | ✅ |
 | CSV 导入导出（CSV / XLSX / PDF） | ✅ | ✅ |
 | 知识库（Tiptap 协作） | ✅ | ✅ |
-| API（JWT + API Token 作用域、webhook outbox） | ✅ | ✅ |
+| API（JWT + API Token 作用域、webhook outbox、MCP Server、查询 DSL） | ✅ | ✅ |
 | SSO（OIDC / SAML 2.0） | — | ✅ |
 | SCIM 2.0 预配 | — | ✅ |
-| 平台审计日志与管理面 | — | ✅ |
+| 平台审计日志与管理面 | ✅ | ✅ |
 | 加密备份（AES-256-GCM）与回收站 | — | ✅ |
-| CI 结果回写（GitHub / GitLab / Gitee） | — | ✅ |
+| CI 结果回写（JUnit / GitHub·GitLab·Gitee 入站） | ✅ | ✅ |
+| Git 与 Slack 双向同步 | ✅ | ✅ |
 | 自动化规则引擎 | ✅（引擎） | ✅（规则管理 UI） |
-| AI 能力（摘要 / 洞察 / 周报 / 子任务拆解 / 主题聚类 / 知识库问答，BYO 端点） | ✅ | ✅ |
+| AI 能力（摘要 / 洞察 / 周报 / 子任务拆解 / 主题聚类 / 知识库问答 / 工作区 Ask / 预览确认式 Build，BYO 端点） | ✅ | ✅ |
 | 企业授权（`PINE_LICENSE_KEY` 环境变量配置） | — | ✅ |
 
 > 社区版以 `PINE_EDITION=community`（默认）运行：企业端点返回 `403`，企业功能入口不展示（直接访问 URL 会看到「该功能属于企业版」的说明页）。企业版需同时设置 `PINE_EDITION=enterprise` 与有效的 `PINE_LICENSE_KEY`，未授权时自动降级为社区版。
@@ -93,7 +99,7 @@ Pinecone 采用 **Open Core** 模式：本公开仓库包含**社区版**（全�
 Pinecone 主动发起的出站请求只有一条：更新检查，即 `GET` 一个**公开**的 `version.json` 清单（镜像列表见 `.env.example`）。不上传实例标识、不上传用量、不上传许可密钥、不上传任何实体内容。想彻底关闭就设 `DISABLE_UPDATE_CHECK=true`；想从自己的网络提供就改 `UPDATE_MANIFEST_URL`。
 
 ### 智能化与体验
-- **AI 能力（工作区级 BYO 配置）**：在「设置 → AI 服务」为每个工作区填自己的 OpenAI 兼容端点 + 模型 + API Key（Key 加密存储、只回掩码），支持 DeepSeek / Kimi / 智谱 / OpenAI / 企业网关 / 本地 Ollama。六项能力：工作区与发布摘要、自动洞察（规则引擎 + AI 评述）、自动周报、子任务 AI 拆解、反馈主题聚类、知识库问答（检索 + 引用来源）。**未配置时全部优雅降级**（模板摘要 / 规则结果 / 检索结果），不报错。
+- **AI 能力（工作区级 BYO 配置）**：在「设置 → AI 服务」为每个工作区填自己的 OpenAI 兼容端点 + 模型 + API Key（Key 加密存储、只回掩码），支持 DeepSeek / Kimi / 智谱 / OpenAI / 企业网关 / 本地 Ollama。能力包括：工作区与发布摘要、自动洞察、自动周报、子任务 AI 拆解、反馈主题聚类、知识库问答、**工作区 Ask**（实体 + 知识库混合召回、带引用，支持自然语言结构化查询）与 **AI Build**（LLM 生成操作计划 → 预览 → 确认 → 一次性签名凭据执行）。**未配置时全部优雅降级**（模板摘要 / 规则结果 / 检索结果），不报错。
 - **PWA 离线**：Service Worker 预缓存 + 离线回退，可安装到桌面 / 手机。
 - **可拖拽甘特**：发布计划视图内拖拽条形调整起止、拖边缘拉伸、拖菱形改里程碑日期。
 - **公开发布分享（NARRATIVE）**：发布周期可生成分享令牌，对外展示**叙事化路线图**（按状态分组 + 里程碑 + 多发布聚合），支持品牌化标题/配色；投票人状态变更会收到站内/邮件通知。
@@ -393,8 +399,10 @@ scripts/release-images.sh <version> ce         # 可选：自建 Docker 镜像�
 | [部署说明（中文）](deliverables/deployment-pinecone-CN.md) | 三选一：Windows 便携包 / Docker Compose 自建 / 源码 |
 | 便携版使用说明（随包） | 解压后的 `README_zh_cn.txt` / `README.txt`，含建库、启动、首个管理员、升级与排错 |
 | [企业 SSO 对接指南](deliverables/sso-enterprise-guide-1.0.0.md) | OIDC / SAML / SCIM IdP 配置速查 |
+| [用户手册 2.2（源文件）](deliverables/docs/user-manual-2.2/README.md) | 18 章中文操作手册，仓库内维护并同步到产品知识库 |
+| [USER-GUIDE.md](docs/USER-GUIDE.md) | 单文件离线手册 |
 
-> 终端用户操作手册随安装包交付（产品内「知识库」亦内置完整中文手册），不在本仓库内。
+> 产品内「知识库」是手册内容的唯一事实来源；`deliverables/docs/user-manual-2.2/` 是其 Markdown 快照，两处同步更新。
 
 ---
 

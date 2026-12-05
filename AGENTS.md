@@ -53,7 +53,7 @@ Pinecone/
 
 | Command | What |
 |---------|------|
-| `pnpm --filter frontend dev` | `next dev` (port 5173) |
+| `pnpm --filter frontend dev` | `next dev --https` (port **6173**, not 5173) |
 | `pnpm --filter frontend build` | `next build` |
 | `pnpm --filter frontend lint` | `eslint .`（flat config，`eslint.config.mjs`） |
 | `pnpm --filter frontend typecheck` | `tsc --noEmit` |
@@ -69,7 +69,7 @@ pnpm dev  # or filter-specific: pnpm --filter backend dev
 ```
 
 Backend: `http://localhost:3000`, Swagger: `http://localhost:3000/api/docs`
-Frontend: `http://localhost:5173`
+Frontend: `https://localhost:6173` (self-signed cert)
 
 **Env**: Root `.env` read by backend's `prisma.config.ts` (does `dotenv` from `../../.env`). Both dev servers read from root `.env`. Frontend uses `NEXT_PUBLIC_*` vars.
 
@@ -89,7 +89,7 @@ Frontend: `http://localhost:5173`
 - NestJS 11 with Express platform
 - Global prefix: `/api` (set in `main.ts`)
 - Global ValidationPipe: `whitelist: true`, `forbidNonWhitelisted: true`, `transform: true`
-- CORS: reads `FRONTEND_URL` env var (defaults to `http://localhost:5173`)
+- CORS: reads `FRONTEND_URL` env var (defaults to `https://localhost:6173`)
 - Swagger docs at `/api/docs` with Bearer auth
 - PrismaModule is `@Global()`, so every module gets PrismaService without re-importing
 - Path aliases: `@/*` → `src/*`, `@generated/*` → `src/generated/*`
@@ -106,7 +106,8 @@ All entity routes scoped under workspace:
 
 ### Module list
 
-Auth, Workspaces, Ideas, Releases, Features, Stories, Supports, Workflows, TimeTracking, Realtime (Socket.IO), Activities, Comments, Relations, Uploads.
+Auth, Workspaces, Ideas, Releases, Features, Stories, Supports, Workflows, TimeTracking, Realtime (Socket.IO), Activities, Comments, Relations, Uploads, AI, KnowledgeBase, Search, Dashboard(s), Reports, Votes, Scores, Themes, FeedbackPortal, Marketplace, Imports, TestCases/Plans/Automation, Notifications, Sprints, SavedViews, CustomFields, Telemetry,
+**Integrations** (outbox dispatcher + VCS + Slack subscribers), **Mcp** (`POST /api/mcp`, JSON-RPC 2.0), **Query** (DSL + shared execution layer), **ApiTokens**, **Security**, **Audit**. Community-only after 2026-12-05: VCS inbound + API Token management + audit (no `@ee/` refs).
 
 ### Security hardening（三级等保，2026-12-04）
 
@@ -140,7 +141,7 @@ Auth, Workspaces, Ideas, Releases, Features, Stories, Supports, Workflows, TimeT
 - Tailwind CSS 4 with `@tailwindcss/postcss` (PostCSS plugin, not the classic Tailwind config)
   - **No `tailwind.config.*` file** — Tailwind v4 uses CSS-based config in `globals.css`
 - Layout: `(auth)/` (login/register, public), `(dashboard)/` (protected by middleware)
-- Auth middleware (`middleware.ts`): checks `pinecone-auth` cookie. Public: `/login`, `/register`. Protected: most app routes.
+- Auth proxy (`proxy.ts`, mutually exclusive with `middleware.ts`): checks `pinecone-auth` cookie. Public: `/login`, `/register`. Protected: most app routes.
 - State: Zustand (auth + workspace selection) persisted to localStorage. TanStack React Query (server data, staleTime: 60s, retry: 1).
 - API client: Axios with auto-refresh token queue (deduplicates concurrent 401 retries).
 - UI: shadcn-style components in `components/ui/` (button, card, input, avatar, badge, label, skeleton)
@@ -153,10 +154,9 @@ Auth, Workspaces, Ideas, Releases, Features, Stories, Supports, Workflows, TimeT
 
 ## Testing quirks
 
-- **Zero test coverage currently** (all tests are effectively no-ops or nonexistent)
-- Backend has Jest config (`*.spec.ts`) and e2e config (`*.e2e-spec.ts`) — both set `--passWithNoTests`
-- Frontend has `vitest` in devDependencies but **no vitest config or test files**
-- E2E test (`test/app.e2e-spec.ts`) requires running backend instance or mocking AppModule
+- Backend: **220 unit tests** (`*.spec.ts`) + **17 e2e** (`test/key-journeys.e2e-spec.ts` + `app.e2e-spec.ts`) — all green as of 2026-12-05.
+- E2E requires a fresh `pinecone_e2e` DB (drop + create + `prisma migrate deploy`), `REGISTRATION_MODE=open`, JWT secrets; uses Supertest (no listening port).
+- Frontend: `vitest` in devDependencies but **no vitest config or test files**; typecheck (`tsc --noEmit`) is the gate.
 - Snapshot workflows: none
 
 ## Docker
