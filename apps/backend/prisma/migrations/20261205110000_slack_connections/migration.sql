@@ -31,4 +31,11 @@ ALTER TABLE "slack_connections"
     FOREIGN KEY ("createdById") REFERENCES "users"("id")
     ON DELETE RESTRICT ON UPDATE CASCADE;
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON "slack_connections" TO pinecone_app;
+-- 运行期账号 DML 权限：CI / 全新库可能没有 pinecone_app 角色（如 CI 只用单一 superuser），
+-- 角色不存在就跳过，避免 fresh-DB 回归门禁因 42704 直接失败。
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pinecone_app') THEN
+    EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON "slack_connections" TO pinecone_app';
+  END IF;
+END $$;
