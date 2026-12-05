@@ -22,9 +22,10 @@ const EE_MODULE_PATHS: string[] = [
   '@ee/license/license.module',
   '@ee/sso/sso.module',
   '@ee/scim/scim.module',
-  '@ee/audit/audit.module',
-  // 2026-12-05：代码仓库集成（GitHub/GitLab/Gitee）已下沉社区版
-  // （src/modules/integrations/vcs），此处不再加载，避免 /vcs 路由重复注册。
+  // 2026-12-05：审计日志（哈希链 + admin/audit/logs|verify|archive）已随三级等保加固
+  // 落入社区版（src/modules/audit）。overlay 里的旧实现只有 admin/audit-logs，
+  // 且整目录覆盖会删掉 audit.service.ts（CE 有 10 处引用），故不再加载。
+  // 同日：代码仓库集成（src/modules/integrations/vcs）已下沉社区版，也不再列出。
   '@ee/webhooks/webhooks.module',
   '@ee/webhook-inbound/webhook-inbound.module',
   '@ee/ci/ci.module',

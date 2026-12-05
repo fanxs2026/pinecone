@@ -304,7 +304,13 @@ function readGateModules() {
 
 /** Fail closed: never ship a CE package that contains enterprise modules. */
 function ceDistGuard(distDir) {
-  const gate = readGateModules();
+  // ee-gate 列的是「EE 构建要动态加载的模块」；其中一部分随后已下沉到社区版
+  // （2026-12-05：github→integrations/vcs、api-tokens；2026-12-04：audit 等保加固），
+  // 这些模块名在 dist 里出现是**正常的 CE 产物**，不是残留企业构建。
+  // 判据：只有「CE 源码里根本没有同名模块」的才算残留。
+  const ceModDir = path.join(ROOT, 'apps/backend/src/modules');
+  const ceModules = new Set(fs.existsSync(ceModDir) ? fs.readdirSync(ceModDir) : []);
+  const gate = readGateModules().filter((n) => !ceModules.has(n));
   const modDir = path.join(distDir, 'modules');
   if (!fs.existsSync(modDir)) return;
   const leaked = fs.readdirSync(modDir).filter((n) => gate.includes(n));
@@ -1136,12 +1142,16 @@ function writeLaunchers() {
     path.join(__dirname, 'reset-mfa.js'),
     path.join(STAGE, 'scripts', 'reset-mfa.js')
   );
-  // 功能手册随包分发：客户现场断网也能查双因子、安全策略、审计、救援脚本的用法。
-  ensureDir(path.join(STAGE, 'docs'));
-  fs.copyFileSync(
-    path.join(ROOT, 'docs', 'USER-GUIDE.md'),
-    path.join(STAGE, 'docs', 'USER-GUIDE.md')
-  );
+  // 功能手册随包分发（可选）：docs/USER-GUIDE.md 已于 2026-12-05 从公开仓库移除，
+  // 手册改为 deliverables/ 下的分章版本，不再随包。文件缺失时跳过并告警，
+  // 不能因为一份可选文档把整个打包流程打断。
+  const guideSrc = path.join(ROOT, 'docs', 'USER-GUIDE.md');
+  if (fs.existsSync(guideSrc)) {
+    ensureDir(path.join(STAGE, 'docs'));
+    fs.copyFileSync(guideSrc, path.join(STAGE, 'docs', 'USER-GUIDE.md'));
+  } else {
+    log('docs/USER-GUIDE.md 不在仓库中 — 跳过随包手册（README_zh_cn.txt 仍会生成）');
+  }
 
   // First-run database setup: schema.sql stays a plain auditable file, the
   // Node helper needs no psql on PATH and never pushes passwords through batch.
