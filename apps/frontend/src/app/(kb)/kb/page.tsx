@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
 import { useQuery, useMutation } from '@tanstack/react-query';
@@ -21,7 +21,8 @@ export default function KbHomePage() {
     queryFn: () => kbSpacesApi.list(workspaceId!).then((r) => r.data),
     enabled: wsReady,
   });
-  const spaces = spacesData?.items || [];
+  // 引用稳定：useEffect 依赖它做「单空间自动跳转 / 无空间自动创建」判定
+  const spaces = useMemo(() => spacesData?.items || [], [spacesData]);
 
   // 只自动创建一次。dev(StrictMode) 下 effect 会执行两遍，若不加锁会并发发两个 POST：
   // slug 相同则第二个 409，slug 不同（工作区未加载完时用 'default'）则产生多余空间 ——
@@ -61,7 +62,7 @@ export default function KbHomePage() {
       createFired.current = true;
       autoCreate.mutate();
     }
-  }, [wsReady, isLoading, spaces, autoCreate.isPending, autoCreate.isError]);
+  }, [wsReady, isLoading, spaces, autoCreate, router]);
 
   const retryCreate = () => {
     createFired.current = true;

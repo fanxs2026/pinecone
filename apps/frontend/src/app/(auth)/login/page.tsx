@@ -63,7 +63,7 @@ export default function LoginPage() {
       );
       const data = await res.json();
       if (data?.url) {
-        window.location.href = data.url; // 跳转企业 IdP
+        window.location.assign(data.url); // 跳转企业 IdP（外部地址，必须整页跳转）
       } else {
         setError(data?.message || t('ssoFailed'));
       }

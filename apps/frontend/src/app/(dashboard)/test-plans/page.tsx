@@ -6,6 +6,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { testPlanApi, releaseApi } from '@/lib/api-client';
 import { useWorkspace } from '@/hooks/use-workspace';
 import { useTranslations } from 'next-intl';
+import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
@@ -22,6 +23,7 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 export default function TestPlansPage() {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const { workspaceId } = useWorkspace();
   const t = useTranslations('testPlans');
@@ -76,7 +78,7 @@ export default function TestPlansPage() {
       setRunReleaseId('');
       showToast(`${t('runStarted')} (${data.total} cases)`);
       // 进入走查
-      window.location.href = `/test-plans/${vars.planId}/walkthrough`;
+      router.push(`/test-plans/${vars.planId}/walkthrough`);
     },
     onError: (e: any) => showToast(typeof e?.response?.data?.message === 'string' ? e.response.data.message : t('error')),
   });

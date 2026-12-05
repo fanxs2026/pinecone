@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useAuthStore } from '@/stores/auth-store';
@@ -274,7 +275,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <aside className="fixed left-0 top-0 z-50 hidden h-full w-60 flex-col border-r bg-[#eef1f5] lg:flex">
         {/* Logo */}
         <div className="flex h-14 items-center gap-2 border-b px-6">
-          <img src="/pinecone-logo.jpg" alt="Pinecone" className="h-8 w-8 rounded-lg object-cover" />
+          <Image src="/pinecone-logo.jpg" alt="Pinecone" width={32} height={32} className="h-8 w-8 rounded-lg object-cover" />
           <span className="text-lg font-bold">Pinecone</span>
         </div>
         {sidebarContent}
@@ -290,7 +291,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         >
           <Menu className="h-5 w-5" />
         </button>
-        <img src="/pinecone-logo.jpg" alt="Pinecone" className="h-7 w-7 rounded-lg object-cover" />
+        <Image src="/pinecone-logo.jpg" alt="Pinecone" width={28} height={28} className="h-7 w-7 rounded-lg object-cover" />
         <span className="text-base font-bold">Pinecone</span>
         <div className="ml-auto">
           <NotificationBell workspaceId={workspaceId ?? null} />
@@ -304,7 +305,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <aside className="absolute left-0 top-0 flex h-full w-72 max-w-[85vw] flex-col border-r bg-[#eef1f5] shadow-2xl">
             <div className="flex h-14 shrink-0 items-center justify-between border-b px-4">
               <div className="flex items-center gap-2">
-                <img src="/pinecone-logo.jpg" alt="Pinecone" className="h-7 w-7 rounded-lg object-cover" />
+                <Image src="/pinecone-logo.jpg" alt="Pinecone" width={28} height={28} className="h-7 w-7 rounded-lg object-cover" />
                 <span className="text-base font-bold">Pinecone</span>
               </div>
               <button

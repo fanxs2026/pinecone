@@ -91,7 +91,8 @@ export default function IdeasPage() {
         .then((r) => r.data),
     enabled: !!workspaceId,
   });
-  const ideas = ideasData?.items ?? [];
+  // 引用稳定：下游 useMemo 依赖它
+  const ideas = useMemo(() => ideasData?.items ?? [], [ideasData]);
 
   const { data: themesData } = useQuery({
     queryKey: ['themes', workspaceId],
@@ -312,7 +313,7 @@ export default function IdeasPage() {
         <Lightbulb className="mb-4 h-12 w-12 text-muted-foreground" />
         <h2 className="mb-2 text-xl font-semibold">{t('noWorkspaceTitle')}</h2>
         <p className="mb-6 text-muted-foreground">{t('noWorkspaceHint')}</p>
-        <Button onClick={() => (window.location.href = '/')}>{t('goHomeCreate')}</Button>
+        <Button onClick={() => router.push('/')}>{t('goHomeCreate')}</Button>
       </div>
     );
   }

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { aiApi, aiConfigApi, type KbAskResult } from '@/lib/api-client';
 import { useTranslations } from 'next-intl';
+import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Loader2, Sparkles, ChevronDown, ChevronRight, FileText, Settings2 } from 'lucide-react';
@@ -24,6 +25,7 @@ export function AiQaPanel({
   spaceId: string;
   onSelectPage?: (pageId: string) => void;
 }) {
+  const router = useRouter();
   const t = useTranslations('kbAi');
   const [open, setOpen] = useState(false);
   const [question, setQuestion] = useState('');
@@ -55,7 +57,7 @@ export function AiQaPanel({
     if (onSelectPage) {
       onSelectPage(pageId);
     } else {
-      window.location.href = `/kb/${spaceId}/${pageId}`;
+      router.push(`/kb/${spaceId}/${pageId}`);
     }
   };
 

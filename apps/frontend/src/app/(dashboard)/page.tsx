@@ -23,6 +23,10 @@ import { SortableContext, useSortable, arrayMove, rectSortingStrategy } from '@d
 import { CSS } from '@dnd-kit/utilities';
 import { ReportsPanel } from '@/components/reports-panel';
 
+// 首页「更多模块」入口：模块级常量（放在组件内会每次渲染新建，导致 useEffect 依赖不稳定）
+const MODULE_IDS = ['/test-plans', '/okr', '/themes', '/dashboards', '/reports', '/kb'] as const;
+const HOME_MODULES_ORDER_KEY = 'pinecone-home-modules-order';
+
 export default function DashboardPage() {
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
@@ -186,8 +190,7 @@ export default function DashboardPage() {
   };
 
   // 更多模块入口：可拖拽排序，顺序存 localStorage（用户本地偏好，零迁移）
-  const MODULE_IDS = ['/test-plans', '/okr', '/themes', '/dashboards', '/reports', '/kb'] as const;
-  const HOME_MODULES_ORDER_KEY = 'pinecone-home-modules-order';
+  // MODULE_IDS / HOME_MODULES_ORDER_KEY 已提到模块顶层（常量放组件内会让 useEffect 依赖不稳定）
   // enterpriseFeature：与后端 ENTERPRISE_FEATURES 对齐，社区版不展示该入口
   // （2026-12-01 修：OKR 此前只过滤了侧边栏，首页卡片仍显示，点进去后端 404）
   const MODULE_DEFS: Record<

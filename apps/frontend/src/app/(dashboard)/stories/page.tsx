@@ -144,14 +144,15 @@ export default function StoriesPage() {
     queryFn: () => sprintsApi.list(workspaceId!).then((r) => r.data),
     enabled: !!workspaceId,
   });
-  const sprints = sprintsData ?? [];
+  // 引用稳定：下游 useMemo 依赖它（sprints / releases / stories 三处同理）
+  const sprints = useMemo(() => sprintsData ?? [], [sprintsData]);
 
   const { data: releasesData } = useQuery({
     queryKey: ['releases', workspaceId],
     queryFn: () => releaseApi.list(workspaceId!).then((r) => r.data),
     enabled: !!workspaceId,
   });
-  const releases = releasesData?.items ?? [];
+  const releases = useMemo(() => releasesData?.items ?? [], [releasesData]);
 
   /** 列表/卡片上的交付风险：承诺日 → 迭代结束日 → 发布结束日 回退 */
   const riskOf = (story: Story) => {
@@ -186,7 +187,7 @@ export default function StoriesPage() {
         .then((r) => r.data),
     enabled: !!workspaceId,
   });
-  const stories = storiesData?.items ?? [];
+  const stories = useMemo(() => storiesData?.items ?? [], [storiesData]);
 
   // 自定义属性字段定义：用于列配置与表头渲染
   const { data: storyFieldData } = useQuery({
@@ -494,7 +495,7 @@ export default function StoriesPage() {
         <Columns3 className="mb-4 h-12 w-12 text-muted-foreground" />
         <h2 className="mb-2 text-xl font-semibold">{t('noWorkspaceTitle')}</h2>
         <p className="mb-6 text-muted-foreground">{t('noWorkspaceHint')}</p>
-        <Button onClick={() => (window.location.href = '/')}>{t('goHomeCreate')}</Button>
+        <Button onClick={() => router.push('/')}>{t('goHomeCreate')}</Button>
       </div>
     );
   }

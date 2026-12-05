@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { useWorkspace } from '@/hooks/use-workspace';
 import { useTranslations } from 'next-intl';
+import { useRouter } from 'next/navigation';
 import { LayoutDashboard, Plus, Save, X, GripVertical, Trash2 } from 'lucide-react';
 import { DndContext, closestCenter, useSensor, useSensors, PointerSensor } from '@dnd-kit/core';
 import type { DragEndEvent } from '@dnd-kit/core';
@@ -64,6 +65,7 @@ function SortableCard({
 }
 
 export default function DashboardsPage() {
+  const router = useRouter();
   const { workspaceId } = useWorkspace();
   const t = useTranslations('dashboard');
   const c = useTranslations('common');
@@ -239,7 +241,7 @@ export default function DashboardsPage() {
         <LayoutDashboard className="mb-4 h-12 w-12 text-muted-foreground" />
         <h2 className="mb-2 text-xl font-semibold">{c('noWorkspaceYet')}</h2>
         <p className="mb-6 text-muted-foreground">{c('createWsFirst')}</p>
-        <Button onClick={() => (window.location.href = '/')}>{c('goCreateHome')}</Button>
+        <Button onClick={() => router.push('/')}>{c('goCreateHome')}</Button>
       </div>
     );
   }

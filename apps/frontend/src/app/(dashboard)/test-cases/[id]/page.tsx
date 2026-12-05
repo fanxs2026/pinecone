@@ -334,7 +334,7 @@ export default function TestCaseDetailPage() {
                     <Badge variant="outline" className={cn('text-xs', runStatusStyle[run.status])}>{run.status}</Badge>
                     <span className="text-sm text-muted-foreground">{run.executedBy?.name || run.executedBy?.email}</span>
                     <span className="text-xs text-muted-foreground">{formatDateTime(run.executedAt || run.createdAt)}</span>
-                    {run.actualResult && <span className="text-xs text-muted-foreground">"{run.actualResult}"</span>}
+                    {run.actualResult && <span className="text-xs text-muted-foreground">&quot;{run.actualResult}&quot;</span>}
                     {run.release && <span className="text-xs text-muted-foreground">{run.release.name}</span>}
                   </div>
                   <div className="flex items-center gap-2">

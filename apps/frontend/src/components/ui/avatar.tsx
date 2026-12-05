@@ -16,7 +16,8 @@ Avatar.displayName = 'Avatar';
 
 const AvatarImage = React.forwardRef<HTMLImageElement, React.ImgHTMLAttributes<HTMLImageElement>>(
   ({ className, ...props }, ref) => (
-    <img ref={ref} className={cn('aspect-square h-full w-full', className)} {...props} />
+    // eslint-disable-next-line @next/next/no-img-element -- 通用透传组件，src 可能是 data:/blob:/任意外链，next/image 无法覆盖
+    <img ref={ref} alt={props.alt ?? ''} className={cn('aspect-square h-full w-full', className)} {...props} />
   ),
 );
 AvatarImage.displayName = 'AvatarImage';

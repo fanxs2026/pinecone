@@ -18,6 +18,12 @@ interface RealtimeHandlers {
 export function useRealtime(workspaceId: string | null, handlers?: RealtimeHandlers) {
   const socketRef = useRef<Socket | null>(null);
   const accessToken = useAuthStore((s) => s.accessToken);
+  // handlers 每次渲染都是新对象字面量，若纳入 socket effect 依赖会导致「每渲染一次就重连」。
+  // 用 ref 承接最新回调，effect 内只读 ref：既满足 exhaustive-deps，又不触发重连。
+  const handlersRef = useRef(handlers);
+  useEffect(() => {
+    handlersRef.current = handlers;
+  });
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
 
   useEffect(() => {
@@ -37,10 +43,10 @@ export function useRealtime(workspaceId: string | null, handlers?: RealtimeHandl
       }
     });
 
-    socket.on('activity', (data) => handlers?.onActivity?.(data));
-    socket.on('story:updated', (data) => handlers?.onStoryUpdated?.(data));
-    socket.on('idea:updated', (data) => handlers?.onIdeaUpdated?.(data));
-    socket.on('notification:new', (data) => handlers?.onNotification?.(data));
+    socket.on('activity', (data) => handlersRef.current?.onActivity?.(data));
+    socket.on('story:updated', (data) => handlersRef.current?.onStoryUpdated?.(data));
+    socket.on('idea:updated', (data) => handlersRef.current?.onIdeaUpdated?.(data));
+    socket.on('notification:new', (data) => handlersRef.current?.onNotification?.(data));
 
     socketRef.current = socket;
 

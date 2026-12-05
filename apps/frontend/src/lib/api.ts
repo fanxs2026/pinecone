@@ -101,7 +101,8 @@ apiClient.interceptors.response.use(
         if (typeof window !== 'undefined') {
           fetch(`${apiClient.defaults.baseURL}/auth/logout`, { method: 'POST', credentials: 'include' }).catch(() => {});
           useAuthStore.getState().clearAuth();
-          window.location.href = '/login';
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- axios 拦截器不在 React 树内，拿不到 router；token 失效必须整页重载以清空内存态
+          window.location.assign('/login');
         }
       }
     }

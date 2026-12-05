@@ -97,7 +97,8 @@ export default function FeaturesPage() {
         .then((r) => r.data),
     enabled: !!workspaceId,
   });
-  const features = featuresData?.items ?? [];
+  // 引用稳定：下游多处 useMemo 依赖它，每次渲染新建数组会让那些 memo 全部失效
+  const features = useMemo(() => featuresData?.items ?? [], [featuresData]);
 
   const { data: themesData } = useQuery({
     queryKey: ['themes', workspaceId],
@@ -111,7 +112,8 @@ export default function FeaturesPage() {
     queryFn: () => releaseApi.list(workspaceId!).then((r) => r.data),
     enabled: !!workspaceId,
   });
-  const releases = releasesData?.items ?? [];
+  // 引用稳定：下游 useMemo 依赖它（同 features）
+  const releases = useMemo(() => releasesData?.items ?? [], [releasesData]);
 
   /** 列表行的交付风险：功能没有迭代归属，回退只用发布结束日 */
   const riskOf = (feature: Feature) =>
@@ -374,7 +376,7 @@ export default function FeaturesPage() {
         <Layers className="mb-4 h-12 w-12 text-muted-foreground" />
         <h2 className="mb-2 text-xl font-semibold">{t('noWorkspaceTitle')}</h2>
         <p className="mb-6 text-muted-foreground">{t('noWorkspaceHint')}</p>
-        <Button onClick={() => (window.location.href = '/')}>{t('goHomeCreate')}</Button>
+        <Button onClick={() => router.push('/')}>{t('goHomeCreate')}</Button>
       </div>
     );
   }

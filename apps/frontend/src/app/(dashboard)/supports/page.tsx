@@ -109,7 +109,8 @@ export default function SupportsPage() {
         .then((r) => r.data),
     enabled: !!workspaceId,
   });
-  const supports = supportsData?.items ?? [];
+  // 引用稳定：下游 useMemo 依赖它
+  const supports = useMemo(() => supportsData?.items ?? [], [supportsData]);
 
   const { data: themesData } = useQuery({
     queryKey: ['themes', workspaceId],
@@ -347,7 +348,7 @@ export default function SupportsPage() {
         <LifeBuoy className="mb-4 h-12 w-12 text-muted-foreground" />
         <h2 className="mb-2 text-xl font-semibold">{c('noWorkspaceYet')}</h2>
         <p className="mb-6 text-muted-foreground">{t('noWorkspaceHint')}</p>
-        <Button onClick={() => window.location.href = '/'}>{c('goCreateHome')}</Button>
+        <Button onClick={() => router.push('/')}>{c('goCreateHome')}</Button>
       </div>
     );
   }

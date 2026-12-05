@@ -14,6 +14,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Clock, Plus, Trash2, ExternalLink, ListTree, Filter, X } from 'lucide-react';
 import { useWorkspace } from '@/hooks/use-workspace';
 import { useTranslations } from 'next-intl';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { SubtaskDrawer, type SubtaskLike } from '@/components/subtask-drawer';
 
@@ -21,6 +22,7 @@ import { SubtaskDrawer, type SubtaskLike } from '@/components/subtask-drawer';
 const ENTITY_TYPES = ['STORY', 'FEATURE', 'SUPPORT', 'IDEA', 'TEST_CASE'] as const;
 
 export default function TimeTrackingPage() {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const { workspaceId } = useWorkspace();
   const tTime = useTranslations('timeTracking');
@@ -112,7 +114,7 @@ export default function TimeTrackingPage() {
         <Clock className="mb-4 h-12 w-12 text-muted-foreground" />
         <h2 className="mb-2 text-xl font-semibold">{c('noWorkspaceYet')}</h2>
         <p className="mb-6 text-muted-foreground">{c('createWsFirst')}</p>
-        <Button onClick={() => window.location.href = '/'}>{c('goCreateHome')}</Button>
+        <Button onClick={() => router.push('/')}>{c('goCreateHome')}</Button>
       </div>
     );
   }

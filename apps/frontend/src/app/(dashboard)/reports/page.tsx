@@ -189,7 +189,7 @@ export default function ReportsPage() {
         <BarChart3 className="mb-4 h-12 w-12 text-muted-foreground" />
         <h2 className="mb-2 text-xl font-semibold">{c('noWorkspaceYet')}</h2>
         <p className="mb-6 text-muted-foreground">{c('createWsFirst')}</p>
-        <Button onClick={() => (window.location.href = '/')}>{c('goCreateHome')}</Button>
+        <Button onClick={() => router.push('/')}>{c('goCreateHome')}</Button>
       </div>
     );
   }

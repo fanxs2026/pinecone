@@ -6,6 +6,7 @@ import { themesApi, searchApi, aiApi } from '@/lib/api-client';
 import { useWorkspace } from '@/hooks/use-workspace';
 import { showToast } from '@/components/simple-toast';
 import { useTranslations } from 'next-intl';
+import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
@@ -19,6 +20,7 @@ const PRESET_COLORS = ['#f97316', '#3b82f6', '#10b981', '#8b5cf6', '#ef4444', '#
 const ENTITY_LABEL: Record<string, string> = { IDEA: 'IDEA', SUPPORT: 'SUPPORT', FEATURE: 'FEATURE' };
 
 export default function ThemesPage() {
+  const router = useRouter();
   const t = useTranslations('themes');
   const c = useTranslations('common');
   const { workspaceId, isLoading: wsLoading } = useWorkspace();
@@ -168,7 +170,7 @@ export default function ThemesPage() {
       <div className="flex flex-col items-center justify-center py-20 text-center">
         <Tags className="mb-4 h-12 w-12 text-muted-foreground" />
         <h2 className="mb-2 text-xl font-semibold">{t('noWorkspaceTitle')}</h2>
-        <Button onClick={() => (window.location.href = '/')}>{c('goHomeCreate')}</Button>
+        <Button onClick={() => router.push('/')}>{c('goHomeCreate')}</Button>
       </div>
     );
   }
