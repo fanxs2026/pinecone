@@ -37,12 +37,14 @@ export function getRedisClient(): Redis | null {
 
 /** 关闭客户端（测试/优雅退出用） */
 export async function closeRedisClient(): Promise<void> {
-  if (client) {
+  // 先摘下引用再 await quit：否则 await 期间其它路径可能读到半关闭的 client
+  const current = client;
+  client = undefined;
+  if (current) {
     try {
-      await client.quit();
+      await current.quit();
     } catch {
       /* noop */
     }
-    client = undefined;
   }
 }

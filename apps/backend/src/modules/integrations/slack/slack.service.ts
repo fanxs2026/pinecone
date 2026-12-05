@@ -275,12 +275,13 @@ export class SlackService {
     conn: { workspaceId: string; createdById: string },
     title: string,
   ): Promise<{ id: string; code: string | null; title: string }> {
-    let feature = await this.prisma.feature.findFirst({
+    const existingFeature = await this.prisma.feature.findFirst({
       where: { workspaceId: conn.workspaceId, title: 'Slack 导入', deletedAt: null },
       select: { id: true },
     });
-    if (!feature) {
-      feature = await withCodeRetry(this.prisma, conn.workspaceId, 'FEATURE', (code) =>
+    const feature =
+      existingFeature ??
+      (await withCodeRetry(this.prisma, conn.workspaceId, 'FEATURE', (code) =>
         this.prisma.feature.create({
           data: {
             workspaceId: conn.workspaceId,
@@ -291,14 +292,13 @@ export class SlackService {
           },
           select: { id: true },
         }),
-      );
-    }
+      ));
 
     return withCodeRetry(this.prisma, conn.workspaceId, 'STORY', (code) =>
       this.prisma.story.create({
         data: {
           workspaceId: conn.workspaceId,
-          featureId: feature!.id,
+          featureId: feature.id,
           title,
           code,
           status: 'OPEN',

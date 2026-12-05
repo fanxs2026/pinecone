@@ -22,6 +22,8 @@ export interface OutboxEvent {
 
 /** 崩溃恢复：CLAIMED 超过该时长视为孤儿，重新入队 */
 const CLAIM_STALE_MS = 10 * 60_000;
+/** CLAIM_STALE_MS 的 SQL 参数形式（Prisma 里 interval 需要数值 + 单位，不能直接嵌字符串常量） */
+const CLAIM_STALE_SECONDS = Math.ceil(CLAIM_STALE_MS / 1000);
 
 /**
  * 事件总线服务（outbox 模式）。
@@ -78,7 +80,7 @@ export class EventsService {
       WHERE id IN (
         SELECT id FROM "event_outbox"
         WHERE (status = 'PENDING' AND attempts < ${maxAttempts} AND ("nextRetryAt" IS NULL OR "nextRetryAt" <= now()))
-           OR (status = 'CLAIMED' AND "claimedAt" IS NOT NULL AND "claimedAt" < now() - interval '10 minutes')
+           OR (status = 'CLAIMED' AND "claimedAt" IS NOT NULL AND "claimedAt" < now() - (${CLAIM_STALE_SECONDS} * interval '1 second'))
         ORDER BY "createdAt" ASC
         LIMIT ${limit}
         FOR UPDATE SKIP LOCKED

@@ -357,7 +357,8 @@ export class FeaturesService {
   }
 
   async remove(workspaceId: string, id: string) {
-    const feature = await this.findOne(workspaceId, id);
+    // 仅做存在性校验（找不到会抛 404），结果本身不需要
+    await this.findOne(workspaceId, id);
 
     const storyCount = await this.prisma.story.count({ where: { featureId: id, deletedAt: null } });
     if (storyCount > 0) {

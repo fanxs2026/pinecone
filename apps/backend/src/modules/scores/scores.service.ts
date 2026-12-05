@@ -3,7 +3,6 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { Prisma } from '../../generated/client';
 import { EntityType } from '../../generated/enums';
 import {
-  DEFAULT_SCORING_CONFIG,
   normalizeScoringConfig,
   computeWeightedScore,
   enrichScore,
@@ -139,10 +138,13 @@ export class ScoresService {
 
   /** I7 评分历史（按时间正序，供前端趋势曲线） */
   async history(entityType: string, entityId: string, take = 30) {
+    // 2026-12-05 审计 P2-3：take 来自 query，必须钳制（否则 ?take=999999 拉全表）
+    const n = Number.isFinite(take) ? Math.trunc(take) : 30;
+    const limit = Math.min(Math.max(n || 30, 1), 200);
     const rows = await this.prisma.scoreHistory.findMany({
       where: { entityType: entityType as EntityType, entityId },
       orderBy: { createdAt: 'asc' },
-      take,
+      take: limit,
       select: { weightedScore: true, model: true, dimensions: true, createdAt: true },
     });
     return rows.map((r) => ({

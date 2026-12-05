@@ -161,11 +161,17 @@ export class MarketplaceController {
     @Query('includeContent') includeContent: string,
     @Query('includeArchived') includeArchived: string,
     @Res({ passthrough: true }) res: Response,
+    @Req() req?: any,
   ) {
-    const file = await this.kbExport.export(wsId, spaceId, {
-      includeContent: includeContent !== 'false',
-      includeArchived: includeArchived === 'true',
-    });
+    const file = await this.kbExport.export(
+      wsId,
+      spaceId,
+      {
+        includeContent: includeContent !== 'false',
+        includeArchived: includeArchived === 'true',
+      },
+      req?.workspaceMember?.role,
+    );
     res.set({
       'Content-Type': DOCX_MIME,
       'Content-Disposition': `attachment; filename="kb-export.docx"; filename*=UTF-8''${encodeURIComponent(file.filename)}`,

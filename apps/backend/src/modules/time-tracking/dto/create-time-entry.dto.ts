@@ -1,4 +1,4 @@
-import { IsString, IsUUID, IsNumber, IsBoolean, IsOptional, Min, MaxLength, IsDateString, IsEnum } from 'class-validator';
+import { IsString, IsUUID, IsNumber, IsBoolean, IsOptional, Min, MaxLength, IsDateString } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class CreateTimeEntryDto {

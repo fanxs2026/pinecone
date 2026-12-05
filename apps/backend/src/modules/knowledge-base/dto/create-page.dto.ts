@@ -1,4 +1,4 @@
-import { IsString, MinLength, MaxLength, IsOptional, IsUUID, IsInt, Min, IsObject, IsIn, IsArray } from 'class-validator';
+import { IsString, MinLength, MaxLength, IsOptional, IsUUID, IsObject, IsIn, IsArray } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreatePageDto {

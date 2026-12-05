@@ -2,8 +2,6 @@ import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { withCodeRetry } from '../../common/code-generator';
 import { ActivitiesService } from '../activities/activities.service';
-import { EntityType, ActionType } from '../../generated/enums';
-import type { Prisma } from '../../generated/client';
 
 export interface JunitCaseResult {
   name: string;

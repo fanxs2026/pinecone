@@ -164,8 +164,11 @@ export class KnowledgeBaseController {
     @Param('pageId') pageId: string,
     @Query('skip') skip?: string,
     @Query('take') take?: string,
+    @Req() req?: any,
   ) {
-    return this.kbService.listComments(wsId, pageId, Number(skip) || 0, Number(take) || 50);
+    return this.kbService.listComments(
+      wsId, pageId, Number(skip) || 0, Number(take) || 50, req?.workspaceMember?.role,
+    );
   }
 
   @Post('comments')
@@ -173,7 +176,7 @@ export class KnowledgeBaseController {
   @Roles('MEMBER')
   @ApiOperation({ summary: 'Add a comment to a page' })
   createComment(@Param('wsId') wsId: string, @Body() dto: CreateCommentDto, @Req() req: any) {
-    return this.kbService.createComment(wsId, dto, req.user.id);
+    return this.kbService.createComment(wsId, dto, req.user.id, req.workspaceMember?.role);
   }
 
   @Delete('comments/:commentId')
@@ -208,8 +211,9 @@ export class KnowledgeBaseController {
     @Param('wsId') wsId: string,
     @Param('pageId') pageId: string,
     @Body() dto: AddTagDto,
+    @Req() req: any,
   ) {
-    return this.kbService.addTagToPage(wsId, pageId, dto.tagId);
+    return this.kbService.addTagToPage(wsId, pageId, dto.tagId, req.workspaceMember?.role);
   }
 
   @Delete('pages/:pageId/tags/:tagId')
@@ -220,8 +224,9 @@ export class KnowledgeBaseController {
     @Param('wsId') wsId: string,
     @Param('pageId') pageId: string,
     @Param('tagId') tagId: string,
+    @Req() req: any,
   ) {
-    return this.kbService.removeTagFromPage(wsId, pageId, tagId);
+    return this.kbService.removeTagFromPage(wsId, pageId, tagId, req.workspaceMember?.role);
   }
 
   @Post('tags')
@@ -243,8 +248,8 @@ export class KnowledgeBaseController {
   @UseGuards(WorkspaceRoleGuard)
   @Roles('VIEWER')
   @ApiOperation({ summary: 'List template pages' })
-  getTemplates(@Param('wsId') wsId: string) {
-    return this.kbService.getTemplates(wsId);
+  getTemplates(@Param('wsId') wsId: string, @Req() req: any) {
+    return this.kbService.getTemplates(wsId, req.workspaceMember?.role);
   }
 
   @Post('templates/:templateId/use')
@@ -257,7 +262,7 @@ export class KnowledgeBaseController {
     @Body() dto: CreatePageDto,
     @Req() req: any,
   ) {
-    return this.kbService.createFromTemplate(wsId, templateId, dto, req.user.id);
+    return this.kbService.createFromTemplate(wsId, templateId, dto, req.user.id, req.workspaceMember?.role);
   }
 
   // ============================================================
@@ -284,8 +289,8 @@ export class KnowledgeBaseController {
   @UseGuards(WorkspaceRoleGuard)
   @Roles('VIEWER')
   @ApiOperation({ summary: 'Page 关联的工作项列表' })
-  listPageLinks(@Param('wsId') wsId: string, @Param('pageId') pageId: string) {
-    return this.kbService.listPageLinks(wsId, pageId);
+  listPageLinks(@Param('wsId') wsId: string, @Param('pageId') pageId: string, @Req() req?: any) {
+    return this.kbService.listPageLinks(wsId, pageId, req?.workspaceMember?.role);
   }
 
   @Post('pages/:pageId/links')
@@ -298,7 +303,7 @@ export class KnowledgeBaseController {
     @Body() dto: LinkEntityDto,
     @Req() req: any,
   ) {
-    return this.kbService.linkEntityToPage(wsId, pageId, dto, req.user.id);
+    return this.kbService.linkEntityToPage(wsId, pageId, dto, req.user.id, req.workspaceMember?.role);
   }
 
   @Delete('pages/:pageId/links/:linkId')
@@ -321,8 +326,9 @@ export class KnowledgeBaseController {
     @Param('wsId') wsId: string,
     @Query('entityType') entityType: string,
     @Query('entityId') entityId: string,
+    @Req() req?: any,
   ) {
-    return this.kbService.listEntityPages(wsId, entityType, entityId);
+    return this.kbService.listEntityPages(wsId, entityType, entityId, req?.workspaceMember?.role);
   }
 
   @Get('entity-search')
@@ -357,8 +363,8 @@ export class KnowledgeBaseController {
   @UseGuards(WorkspaceRoleGuard)
   @Roles('VIEWER')
   @ApiOperation({ summary: '页面版本历史列表' })
-  listPageVersions(@Param('wsId') wsId: string, @Param('pageId') pageId: string) {
-    return this.kbService.listPageVersions(wsId, pageId);
+  listPageVersions(@Param('wsId') wsId: string, @Param('pageId') pageId: string, @Req() req?: any) {
+    return this.kbService.listPageVersions(wsId, pageId, req?.workspaceMember?.role);
   }
 
   @Post('pages/:pageId/rollback/:version')
@@ -386,8 +392,9 @@ export class KnowledgeBaseController {
     @Param('wsId') wsId: string,
     @Param('pageId') pageId: string,
     @Body() dto: any,
+    @Req() req: any,
   ) {
-    return this.kbService.movePage(wsId, pageId, dto);
+    return this.kbService.movePage(wsId, pageId, dto, req.workspaceMember?.role);
   }
 
   // ============================================================
@@ -402,7 +409,8 @@ export class KnowledgeBaseController {
     @Param('wsId') wsId: string,
     @Param('pageId') pageId: string,
     @Query('format') format: string,
+    @Req() req: any,
   ) {
-    return this.kbService.exportPage(wsId, pageId, format || 'markdown');
+    return this.kbService.exportPage(wsId, pageId, format || 'markdown', req.workspaceMember?.role);
   }
 }

@@ -28,6 +28,19 @@ const KB_PAGE_VERSIONS_KEPT = 5;
 // 全文检索向量只吃正文前段：PG tsvector 有 1MB 单值硬上限（见 syncSearchVector）
 const KB_SEARCH_TEXT_MAX_CHARS = 200_000;
 
+// 2026-12-05 审计 P2-3：分页 take 必须钳制。
+// 不钳制时 `?take=1000000` 单请求就能把整表读进内存（10MB body 上限与 100 req/min 限流都拦不住）。
+const KB_TAKE_MAX = 200; // 常规列表
+const KB_TAKE_MAX_TREE = 2000; // 整空间页面树（侧栏/导出用，允许更大但仍有界）
+
+/** 分页参数归一：非法/缺失回落默认值，超限截到 max */
+function clampTake(take: number, def: number, max: number): number {
+  const n = Number.isFinite(take) ? Math.trunc(take) : def;
+  if (!n || n < 1) return def;
+  return Math.min(n, max);
+}
+
+
 // 纯文本正文上限（2026-12-01 审计）：contentText 走 TEXT 列无长度约束，
 // 若不校验就能用"小 content + 巨 contentText"绕过 8MB 内容上限刷存储。
 // 正常文档的纯文本远小于此值（8MB Tiptap JSON 通常只对应几百 KB 文本）。
@@ -66,6 +79,7 @@ export class KnowledgeBaseService {
   // ============================================================
 
   async listSpaces(workspaceId: string, skip = 0, take = 50): Promise<PaginatedResult<any>> {
+    take = clampTake(take, 50, KB_TAKE_MAX);
     const [items, total] = await this.prisma.$transaction([
       this.prisma.kbSpace.findMany({
         where: { workspaceId, deletedAt: null },
@@ -87,7 +101,8 @@ export class KnowledgeBaseService {
     return space;
   }
 
-  async createSpace(workspaceId: string, dto: CreateSpaceDto, userId: string) {
+  // KbSpace 表没有 createdById 列（见 schema），userId 目前只作为调用契约保留
+  async createSpace(workspaceId: string, dto: CreateSpaceDto, _userId: string) {
     const slug = dto.slug || slugify(dto.name);
 
     try {
@@ -178,6 +193,7 @@ export class KnowledgeBaseService {
   }
 
   async listPages(workspaceId: string, spaceId?: string, parentId?: string, skip = 0, take = 50, role?: string): Promise<PaginatedResult<any>> {
+    take = clampTake(take, 50, KB_TAKE_MAX);
     const where: Prisma.KbPageWhereInput = {
       workspaceId,
       deletedAt: null,
@@ -210,7 +226,8 @@ export class KnowledgeBaseService {
     return { items, total, skip, take };
   }
 
-  async listAllPagesInSpace(workspaceId: string, spaceId: string, skip = 0, take = 50, role?: string) {
+  async listAllPagesInSpace(workspaceId: string, spaceId: string, skip = 0, take = 500, role?: string) {
+    take = clampTake(take, 500, KB_TAKE_MAX_TREE);
     return this.prisma.kbPage.findMany({
       where: {
         workspaceId, spaceId, deletedAt: null,
@@ -246,12 +263,27 @@ export class KnowledgeBaseService {
     return page;
   }
 
-  /** G1 知识库 P1-B：PRIVATE 页面仅 allowedRoleIds 命中角色可见（未传 role=内部调用，跳过） */
+  /** G1 知识库 P1-B：PRIVATE 页面仅 allowedRoleIds 命中角色可见 */
   private assertPageVisible(page: { visibility?: string | null; allowedRoleIds?: string[] }, role?: string) {
-    if (!role) return;
-    if (page.visibility === 'PRIVATE' && !(page.allowedRoleIds ?? []).includes(role)) {
+    // 2026-12-05 审计 P1 修复：改为 fail-closed。
+    // 原实现 `if (!role) return;` 意味着「调用方忘传 role」= 放行，导致 export / versions /
+    // comments / links 等子资源端点成了 PRIVATE 页面的读取旁路（entity-pages 还能泄漏 id）。
+    // 现在：非 PRIVATE 直接放行；PRIVATE 必须有命中白名单的 role，未传 role 一律 404。
+    if (page.visibility !== 'PRIVATE') return;
+    const allowed = page.allowedRoleIds ?? [];
+    if (!role || !allowed.includes(role)) {
       throw new NotFoundException('Page not found');
     }
+  }
+
+  /**
+   * 2026-12-05 审计 P1：列表 / 反查类查询的 PRIVATE 过滤片段。
+   * role 未传时同样 fail-closed（`has: ''` 命不中任何真实角色）。
+   */
+  private visibleClause(role?: string): Prisma.KbPageWhereInput {
+    return {
+      OR: [{ visibility: { not: 'PRIVATE' } }, { allowedRoleIds: { has: role ?? '' } }],
+    };
   }
 
   /** searchVector 维护（P2-B）：写入时同步 tsvector，用 simple 分词（中英文按标点/空白切分，中文整串可搜） */
@@ -326,9 +358,8 @@ export class KnowledgeBaseService {
   }
 
   async updatePage(workspaceId: string, id: string, dto: UpdatePageDto, userId: string, role?: string) {
-    const page = await this.getPage(workspaceId, id);
-    // G1 知识库 P1-B：PRIVATE 页面编辑同样受角色白名单约束
-    this.assertPageVisible(page, role ?? 'ADMIN');
+    // 2026-12-05 审计 P1：role 必须传给 getPage，否则 PRIVATE 页面可被任意成员改写
+    const page = await this.getPage(workspaceId, id, role);
 
     const data: Prisma.KbPageUncheckedUpdateInput = {};
     if (dto.title !== undefined) data.title = dto.title;
@@ -443,8 +474,8 @@ export class KnowledgeBaseService {
   }
 
   async deletePage(workspaceId: string, id: string, role?: string) {
-    const page = await this.getPage(workspaceId, id);
-    this.assertPageVisible(page, role ?? 'ADMIN');
+    // 2026-12-05 审计 P1：同上，role 下传而非用 'ADMIN' 兜底（兜底等于内部调用越权）
+    const page = await this.getPage(workspaceId, id, role);
     const currentPath = page.path ? `${page.path}${page.id}/` : `/${page.id}/`;
     // Soft-delete page and all children
     await this.prisma.kbPage.updateMany({
@@ -465,7 +496,10 @@ export class KnowledgeBaseService {
   // Comments
   // ============================================================
 
-  async listComments(workspaceId: string, pageId: string, skip = 0, take = 50): Promise<PaginatedResult<any>> {
+  async listComments(workspaceId: string, pageId: string, skip = 0, take = 50, role?: string): Promise<PaginatedResult<any>> {
+    take = clampTake(take, 50, KB_TAKE_MAX);
+    // 2026-12-05 审计 P1：评论属于页面内容，PRIVATE 页面评论必须与正文同权限
+    await this.getPage(workspaceId, pageId, role);
     const where = { workspaceId, pageId, deletedAt: null };
     const [items, total] = await this.prisma.$transaction([
       this.prisma.kbComment.findMany({
@@ -480,9 +514,9 @@ export class KnowledgeBaseService {
     return { items, total, skip, take };
   }
 
-  async createComment(workspaceId: string, dto: CreateCommentDto, userId: string) {
-    // Validate page exists
-    await this.getPage(workspaceId, dto.pageId);
+  async createComment(workspaceId: string, dto: CreateCommentDto, userId: string, role?: string) {
+    // Validate page exists（2026-12-05 审计 P1：同时校验 PRIVATE 可见性）
+    await this.getPage(workspaceId, dto.pageId, role);
 
     if (dto.parentId) {
       const parent = await this.prisma.kbComment.findFirst({
@@ -555,8 +589,8 @@ export class KnowledgeBaseService {
     });
   }
 
-  async addTagToPage(workspaceId: string, pageId: string, tagId: string) {
-    await this.getPage(workspaceId, pageId);
+  async addTagToPage(workspaceId: string, pageId: string, tagId: string, role?: string) {
+    await this.getPage(workspaceId, pageId, role);
     // SECURITY: tag must belong to the current workspace
     const tag = await this.prisma.kbTag.findFirst({
       where: { id: tagId, workspaceId },
@@ -570,8 +604,8 @@ export class KnowledgeBaseService {
     });
   }
 
-  async removeTagFromPage(workspaceId: string, pageId: string, tagId: string) {
-    await this.getPage(workspaceId, pageId);
+  async removeTagFromPage(workspaceId: string, pageId: string, tagId: string, role?: string) {
+    await this.getPage(workspaceId, pageId, role);
     await this.prisma.kbPageTag.deleteMany({ where: { pageId, tagId } });
   }
 
@@ -579,15 +613,21 @@ export class KnowledgeBaseService {
   // Templates
   // ============================================================
 
-  async getTemplates(workspaceId: string) {
+  async getTemplates(workspaceId: string, role?: string) {
     return this.prisma.kbPage.findMany({
-      where: { workspaceId, status: 'template', deletedAt: null },
+      where: {
+        workspaceId,
+        status: 'template',
+        deletedAt: null,
+        // 2026-12-05 审计 P1：模板列表也返回 content，PRIVATE 模板不得外泄
+        ...this.visibleClause(role),
+      },
       include: { tags: { include: { tag: true } } },
     });
   }
 
-  async createFromTemplate(workspaceId: string, templateId: string, dto: CreatePageDto, userId: string) {
-    const template = await this.getPage(workspaceId, templateId);
+  async createFromTemplate(workspaceId: string, templateId: string, dto: CreatePageDto, userId: string, role?: string) {
+    const template = await this.getPage(workspaceId, templateId, role);
     return this.createPage(workspaceId, {
       ...dto,
       content: template.content,
@@ -626,8 +666,8 @@ export class KnowledgeBaseService {
   // Move / Reorder
   // ============================================================
 
-  async movePage(workspaceId: string, id: string, dto: { parentId?: string | null; sortOrder?: number }) {
-    const page = await this.getPage(workspaceId, id);
+  async movePage(workspaceId: string, id: string, dto: { parentId?: string | null; sortOrder?: number }, role?: string) {
+    const page = await this.getPage(workspaceId, id, role);
     const data: any = {};
     if (dto.sortOrder !== undefined) data.sortOrder = dto.sortOrder;
 
@@ -670,8 +710,9 @@ export class KnowledgeBaseService {
   // Export
   // ============================================================
 
-  async exportPage(workspaceId: string, id: string, format: string) {
-    const page = await this.getPage(workspaceId, id);
+  async exportPage(workspaceId: string, id: string, format: string, role?: string) {
+    // 2026-12-05 审计 P1：导出让 PRIVATE 正文可被任意 VIEWER 读取，必须校验 role
+    const page = await this.getPage(workspaceId, id, role);
     if (format === 'markdown') {
       const lines: string[] = [];
       lines.push(`# ${page.title}`);
@@ -716,8 +757,8 @@ export class KnowledgeBaseService {
   }
 
   /** 页面关联列表（含实体标题，供卡片展示） */
-  async listPageLinks(workspaceId: string, pageId: string) {
-    const page = await this.getPage(workspaceId, pageId);
+  async listPageLinks(workspaceId: string, pageId: string, role?: string) {
+    const page = await this.getPage(workspaceId, pageId, role);
     const links = await this.prisma.kbPageLink.findMany({
       where: { workspaceId, pageId: page.id },
       orderBy: { createdAt: 'asc' },
@@ -729,8 +770,8 @@ export class KnowledgeBaseService {
   }
 
   /** 添加关联（页面 ← 实体） */
-  async linkEntityToPage(workspaceId: string, pageId: string, dto: LinkEntityDto, userId: string) {
-    const page = await this.getPage(workspaceId, pageId);
+  async linkEntityToPage(workspaceId: string, pageId: string, dto: LinkEntityDto, userId: string, role?: string) {
+    const page = await this.getPage(workspaceId, pageId, role);
     // SECURITY: 关联的实体必须属于当前工作区
     const model = this.ENTITY_MODEL[dto.entityType];
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -759,9 +800,16 @@ export class KnowledgeBaseService {
   }
 
   /** 反向查询：实体详情页的「相关知识」（KbPageLink where entityId） */
-  async listEntityPages(workspaceId: string, entityType: string, entityId: string) {
+  async listEntityPages(workspaceId: string, entityType: string, entityId: string, role?: string) {
     return this.prisma.kbPageLink.findMany({
-      where: { workspaceId, entityType, entityId },
+      where: {
+        workspaceId,
+        entityType,
+        entityId,
+        // 2026-12-05 审计 P1：这里是单页 export / versions 的 pageId 来源，
+        // 不过滤 PRIVATE 就等于把 PRIVATE 页面的 id 直接发给任意 VIEWER。
+        page: { deletedAt: null, ...this.visibleClause(role) },
+      },
       orderBy: { createdAt: 'desc' },
       include: { page: { select: { id: true, title: true, slug: true, status: true, spaceId: true, updatedAt: true } } },
     });
@@ -849,8 +897,8 @@ export class KnowledgeBaseService {
   // ============================================================
 
   /** 版本列表（含编辑者） */
-  async listPageVersions(workspaceId: string, pageId: string) {
-    const page = await this.getPage(workspaceId, pageId);
+  async listPageVersions(workspaceId: string, pageId: string, role?: string) {
+    const page = await this.getPage(workspaceId, pageId, role);
     return this.prisma.kbPageVersion.findMany({
       where: { pageId: page.id },
       orderBy: { version: 'desc' },

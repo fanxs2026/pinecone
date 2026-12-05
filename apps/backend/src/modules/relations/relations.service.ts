@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ActivitiesService } from '../activities/activities.service';
-import { EntityType, RelationType, ActionType } from '../../generated/enums';
+import { EntityType, ActionType } from '../../generated/enums';
 import type { Prisma } from '../../generated/client';
 import { withCodeRetry } from '../../common/code-generator';
 

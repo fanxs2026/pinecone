@@ -9,7 +9,6 @@ import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
-import { getSecret } from '../../common/config/env-secrets';
 import { hashPassword, verifyPassword } from '../../common/utils/password';
 import { SecurityPolicyService } from '../security/security-policy.service';
 import { SessionService } from '../security/session.service';
@@ -18,10 +17,6 @@ import { AuditService } from '../audit/audit.service';
 
 // 密码重置令牌有效期：30 分钟
 const RESET_TOKEN_TTL_MS = 30 * 60 * 1000;
-
-function getAccessSecret(): string {
-  return getSecret('JWT_ACCESS_SECRET', 32);
-}
 
 // Opaque refresh token: 48 random bytes, base64url (no user info embedded).
 // Stored as SHA-256 to avoid holding the raw token in the DB and to

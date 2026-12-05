@@ -90,15 +90,23 @@ export async function assertSafeOutboundUrl(rawUrl: string, allowPrivate = false
 
   // DNS 解析（all 记录）→ 二次校验，防 rebinding
   let addrs: { address: string }[];
+  // 2026-12-05 审计 P3-5：原实现把 setTimeout 直接塞进 Promise.race，
+  // 正常解析完成时定时器不会被清理 —— 每校验一次就留一个最长 DNS_TIMEOUT_MS 的 timer，
+  // 进程/测试因此无法优雅退出（jest --detectOpenHandles 抓到 2 个残留 Timeout）。
+  // 这里显式 clear + unref：既释放句柄，也不阻塞退出。
+  let timer: NodeJS.Timeout | undefined;
   try {
     addrs = await Promise.race([
       lookup(host, { all: true, verbatim: true }),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('DNS lookup timed out')), DNS_TIMEOUT_MS),
-      ),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('DNS lookup timed out')), DNS_TIMEOUT_MS);
+        timer.unref?.();
+      }),
     ]);
   } catch {
     throw new BadRequestException(`URL host cannot be resolved: ${hostRaw}`);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   for (const a of addrs) {
     if (!allowPrivate && isPrivateIp(a.address)) {

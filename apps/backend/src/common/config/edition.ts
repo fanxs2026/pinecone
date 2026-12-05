@@ -63,8 +63,14 @@ export function getEffectiveEdition(): PineEdition {
   return 'enterprise';
 }
 
-/** 判断企业功能是否对本部署启用（未授权一律 false） */
-export function isEnterpriseFeatureEnabled(feature: EnterpriseFeatureKey): boolean {
+/**
+ * 判断企业功能是否对本部署启用（未授权一律 false）。
+ *
+ * 注：当前实现是**版本级**开关（effective edition 是否为 enterprise），不看具体 key——
+ * EnterpriseFeatureGuard 对「哪些 key 属于企业版」另有白名单。参数保留是为调用方语义
+ * 与未来按功能细分留位置；加下划线前缀避免 no-unused-vars 误报。
+ */
+export function isEnterpriseFeatureEnabled(_feature: EnterpriseFeatureKey): boolean {
   return getEffectiveEdition() === 'enterprise';
 }
 

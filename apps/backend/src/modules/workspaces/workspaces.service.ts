@@ -14,6 +14,9 @@ export class WorkspacesService {
       where: {
         members: { some: { userId } },
       },
+      // 2026-12-05 审计 P2-1：feedbackPortalToken 是公开门户的访问凭据，
+      // 只能由 ADMIN 经 /feedback-portal/settings 读取；列表页对 VIEWER 也可见，必须裁掉。
+      omit: { feedbackPortalToken: true },
       include: {
         _count: {
           select: { members: true, ideas: true, features: true, stories: true },
@@ -25,6 +28,8 @@ export class WorkspacesService {
   async findOne(id: string, userId: string) {
     const workspace = await this.prisma.workspace.findUnique({
       where: { id },
+      // 2026-12-05 审计 P2-1：详情接口同列表口子，VIEWER 也能读 → 一律裁掉门户令牌
+      omit: { feedbackPortalToken: true },
       include: {
         members: {
           include: {
@@ -148,7 +153,9 @@ export class WorkspacesService {
     });
   }
 
-  async removeMember(workspaceId: string, userId: string, currentUserId: string) {
+  // currentUserId 未参与判定：安全边界已由「最后一名 ADMIN 不可移除」兜住；
+  // 非最后一名 ADMIN 移除自己属正常操作（保留参数供后续审计留痕）
+  async removeMember(workspaceId: string, userId: string, _currentUserId: string) {
     const member = await this.prisma.workspaceMember.findUnique({
       where: {
         workspaceId_userId: { workspaceId, userId },

@@ -105,6 +105,7 @@ export class KbExportService {
     workspaceId: string,
     spaceId: string,
     options: { includeContent?: boolean; includeArchived?: boolean } = {},
+    role?: string,
   ): Promise<{ buffer: Buffer; filename: string; pageCount: number }> {
     if (!(await this.isInstalled(workspaceId))) {
       throw new ForbiddenException('插件未安装：知识库 DOCX 导出');
@@ -116,7 +117,14 @@ export class KbExportService {
     if (!space) throw new NotFoundException('知识库空间不存在');
 
     const rows = await this.prisma.kbPage.findMany({
-      where: { workspaceId, spaceId: space.id, deletedAt: null },
+      where: {
+        workspaceId,
+        spaceId: space.id,
+        deletedAt: null,
+        // 2026-12-05 审计 P1：批量导出会带出 contentText，PRIVATE 页面必须按角色过滤，
+        // 否则 VIEWER 一次就能导出整空间的私密文档（比单页 export 泄露面更大）。
+        OR: [{ visibility: { not: 'PRIVATE' } }, { allowedRoleIds: { has: role ?? '' } }],
+      },
       select: {
         id: true,
         parentId: true,

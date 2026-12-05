@@ -527,4 +527,194 @@ describe('Key journeys (e2e)', () => {
     expect(gbkDl.status).toBe(200);
     expect(gbkDl.text).toBe('中文');
   });
+
+  /**
+   * E14（2026-12-05 审计 P1 回归）：知识库 PRIVATE 可见性不可绕过。
+   *
+   * 修复前：assertPageVisible 里 `if (!role) return;` 让「没传 role」= 放行，
+   * export / versions / comments / links 四个子资源端点因此成了 PRIVATE 页面的读取旁路，
+   * 而 entity-pages 不过滤可见性，正好提供 pageId → 构成完整利用链。
+   * 本用例用「第二个用户 + VIEWER 角色」实证修复后全部 404 / 不出现。
+   */
+  it('E14 知识库 PRIVATE 越权：VIEWER 无法经子资源端点读取', async () => {
+    // 1) 注册第二个用户（VIEWER 视角）
+    const viewerEmail = `kbviewer${Date.now()}@e2e.local`;
+    const reg = await request(server)
+      .post('/api/auth/register')
+      .send({ email: viewerEmail, password, name: 'KB Viewer' });
+    expect(reg.status).toBe(201);
+    const viewerAuth = () => ({ Authorization: `Bearer ${reg.body.accessToken}` });
+
+    // 2) 拉进同一工作区，角色 VIEWER
+    const invite = await request(server)
+      .post(`/api/workspaces/${wsId}/members`)
+      .set(auth())
+      .send({ email: viewerEmail, role: 'VIEWER' });
+    expect([200, 201]).toContain(invite.status);
+
+    // 3) ADMIN 建 PRIVATE 页面（仅 ADMIN 可见），并关联到 feature 供 entity-pages 反查
+    const page = await request(server)
+      .post(`/api/workspaces/${wsId}/kb/pages`)
+      .set(auth())
+      .send({
+        title: 'PRIVATE 机密页',
+        contentText: 'TOP-SECRET-BODY',
+        visibility: 'PRIVATE',
+        allowedRoleIds: ['ADMIN'],
+      });
+    expect(page.status).toBe(201);
+    const pageId = page.body.id;
+
+    const link = await request(server)
+      .post(`/api/workspaces/${wsId}/kb/pages/${pageId}/links`)
+      .set(auth())
+      .send({ entityType: 'FEATURE', entityId: featureId });
+    expect([200, 201]).toContain(link.status);
+
+    // 4) ADMIN 自己仍能正常访问（确认没把权限收紧过头）
+    const adminExport = await request(server)
+      .get(`/api/workspaces/${wsId}/kb/pages/${pageId}/export?format=markdown`)
+      .set(auth());
+    expect(adminExport.status).toBe(200);
+    expect(adminExport.body.content).toContain('TOP-SECRET-BODY');
+
+    // 5) VIEWER 侧：所有子资源端点必须拒绝
+    const viewerGet = (p: string) =>
+      request(server).get(`/api/workspaces/${wsId}/kb${p}`).set(viewerAuth());
+    for (const p of [
+      `/pages/${pageId}`,
+      `/pages/${pageId}/export?format=markdown`,
+      `/pages/${pageId}/export?format=text`,
+      `/pages/${pageId}/versions`,
+      `/pages/${pageId}/comments`,
+      `/pages/${pageId}/links`,
+    ]) {
+      const res = await viewerGet(p);
+      expect([404, 403]).toContain(res.status);
+      expect(JSON.stringify(res.body ?? {})).not.toContain('TOP-SECRET-BODY');
+    }
+
+    // 6) entity-pages 不得泄漏 PRIVATE 页面的 id / 标题（利用链的入口）
+    const rev = await request(server)
+      .get(
+        `/api/workspaces/${wsId}/kb/entity-pages?entityType=FEATURE&entityId=${featureId}`,
+      )
+      .set(viewerAuth());
+    expect(rev.status).toBe(200);
+    expect(Array.isArray(rev.body)).toBe(true);
+    expect(rev.body.some((r: any) => r.pageId === pageId || r.page?.id === pageId)).toBe(false);
+    expect(JSON.stringify(rev.body)).not.toContain('PRIVATE 机密页');
+
+    // 7) 模板列表同理不得带出 PRIVATE 页正文
+    const tpl = await request(server)
+      .get(`/api/workspaces/${wsId}/kb/templates`)
+      .set(viewerAuth());
+    expect(tpl.status).toBe(200);
+    expect(JSON.stringify(tpl.body)).not.toContain('TOP-SECRET-BODY');
+
+    // 8) 反向确认：ADMIN 的 entity-pages 能看到（说明过滤是「按角色」而非一刀切）
+    const revAdmin = await request(server)
+      .get(
+        `/api/workspaces/${wsId}/kb/entity-pages?entityType=FEATURE&entityId=${featureId}`,
+      )
+      .set(auth());
+    expect(revAdmin.status).toBe(200);
+    expect(revAdmin.body.some((r: any) => r.pageId === pageId)).toBe(true);
+  });
+
+  /** E15（2026-12-05 审计 P3-8）：多租户隔离——非成员不得读写他人工作区 */
+  it('E15 跨租户：非成员访问他人工作区一律 403', async () => {
+    const outsiderEmail = `outsider${Date.now()}@e2e.local`;
+    const reg = await request(server)
+      .post('/api/auth/register')
+      .send({ email: outsiderEmail, password, name: 'Outsider' });
+    expect(reg.status).toBe(201);
+    const outsiderAuth = () => ({ Authorization: `Bearer ${reg.body.accessToken}` });
+
+    // 该用户自建一个工作区（与 wsId 无关，只是为了让他「有一个自己的空间」）
+    const own = await request(server)
+      .post('/api/workspaces')
+      .set(outsiderAuth())
+      .send({ name: 'Outsider WS', slug: `os${Date.now()}` });
+    expect(own.status).toBe(201);
+
+    // 访问 A 的工作区：列表 / 实体 / KB / 报表 / 上传 全部应被拒
+    for (const p of [
+      `/api/workspaces/${wsId}/ideas`,
+      `/api/workspaces/${wsId}/features`,
+      `/api/workspaces/${wsId}/stories`,
+      `/api/workspaces/${wsId}/kb/pages`,
+      `/api/workspaces/${wsId}/dashboard/stats`,
+      `/api/workspaces/${wsId}/reports/overview`,
+      `/api/workspaces/${wsId}/uploads`,
+    ]) {
+      const res = await request(server).get(p).set(outsiderAuth());
+      expect(res.status).toBe(403);
+      // 拒绝时不得回带任何实体数据
+      expect(JSON.stringify(res.body ?? {})).not.toContain('E2E Feature');
+    }
+
+    // 自己的工作区仍然可用（确认不是把「非成员」一刀切）
+    const ownList = await request(server)
+      .get(`/api/workspaces/${own.body.id}/ideas`)
+      .set(outsiderAuth());
+    expect(ownList.status).toBe(200);
+  });
+
+  /** E16（2026-12-05 审计 P3-8）：分享链接生命周期——公开可读 / 伪造 404 / 撤销后 404 */
+  it('E16 分享链接：公开可读、伪造 token 404、撤销后立即失效', async () => {
+    const created = await request(server)
+      .post(`/api/workspaces/${wsId}/share`)
+      .set(auth())
+      .send({ entityType: 'FEATURE', entityId: featureId });
+    expect([200, 201]).toContain(created.status);
+    const token = created.body.token as string;
+    expect(token).toBeTruthy();
+
+    // 无 JWT 访客可读
+    const pub = await request(server).get(`/api/share/${token}`);
+    expect(pub.status).toBe(200);
+
+    // 伪造 token 与「不存在」同码，避免枚举
+    const fake = await request(server).get('/api/share/deadbeefdeadbeefdeadbeefdeadbeef');
+    expect(fake.status).toBe(404);
+
+    const del = await request(server)
+      .delete(`/api/workspaces/${wsId}/share`)
+      .set(auth())
+      .send({ entityType: 'FEATURE', entityId: featureId });
+    expect([200, 204]).toContain(del.status);
+
+    const after = await request(server).get(`/api/share/${token}`);
+    expect(after.status).toBe(404);
+  });
+
+  /** E17（2026-12-05 审计 P3-8）：反馈门户 token 是唯一凭据，未启用/伪造一律 404 */
+  it('E17 反馈门户：未启用与伪造 token 均 404，启用后公开可读', async () => {
+    const disabled = await request(server).get('/api/feedback/not-a-real-token');
+    expect(disabled.status).toBe(404);
+
+    const on = await request(server)
+      .put(`/api/workspaces/${wsId}/feedback-portal/settings`)
+      .set(auth())
+      .send({ enabled: true });
+    expect([200, 201]).toContain(on.status);
+    const token = on.body.token as string;
+    expect(token).toBeTruthy();
+
+    const pub = await request(server).get(`/api/feedback/${token}`);
+    expect(pub.status).toBe(200);
+
+    // 重新生成 token 后旧 token 立即失效（吊销语义）
+    const regen = await request(server)
+      .post(`/api/workspaces/${wsId}/feedback-portal/token`)
+      .set(auth());
+    expect([200, 201]).toContain(regen.status);
+    const newToken = regen.body.token as string;
+    expect(newToken).toBeTruthy();
+    expect(newToken).not.toBe(token);
+
+    const oldGone = await request(server).get(`/api/feedback/${token}`);
+    expect(oldGone.status).toBe(404);
+  });
 });

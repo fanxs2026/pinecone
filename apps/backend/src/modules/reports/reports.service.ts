@@ -63,7 +63,7 @@ export class ReportsService {
       },
       select: { createdAt: true, status: true, updatedAt: true },
     });
-    const defectTrend = this.byDay(defects, safeDays, (d) => 'created', (d) =>
+    const defectTrend = this.byDay(defects, safeDays, () => 'created', (d) =>
       ['CLOSED', 'RESOLVED'].includes(d.status) ? 'closed' : null,
     );
 

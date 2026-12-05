@@ -96,6 +96,13 @@ export function computeAuditHash(
 @Injectable()
 export class AuditService {
   private readonly logger = new Logger(AuditService.name);
+  /** 审计写入失败累计次数（2026-12-05 审计 P3-7）：进程级指标，供日志与运维观测 */
+  private failures = 0;
+
+  /** 累计丢失的审计条数（0 表示健康；>0 应告警——等保场景下审计缺口需可发现） */
+  getFailureCount(): number {
+    return this.failures;
+  }
 
   constructor(
     private prisma: PrismaService,
@@ -146,11 +153,15 @@ export class AuditService {
         });
       });
     } catch (e) {
-      // 不抛：审计失败不能让登录/改密挂掉，但必须在服务端日志里留证据。
+      // 不抛：审计失败不能让登录/改密挂掉，但必须在服务端日志里留证据
+      // 且要能看出「累计丢了多少条」——只打单条 message 时，链路上丢几十条也毫无迹象。
+      this.failures += 1;
       // 注意把 code/meta 一起打出来——Prisma 错误的 message 常为空串，只打 message 等于没打。
       const err = e as { message?: string; code?: string; meta?: unknown };
       this.logger.error(
-        'audit log write failed: action=' +
+        'audit log write failed (累计=' +
+          this.failures +
+          '): action=' +
           entry.action +
           ' code=' +
           (err?.code ?? '-') +

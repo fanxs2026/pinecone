@@ -157,7 +157,6 @@ export class ImportsService {
     const allRows = rows.slice(1).map((r) =>
       Object.fromEntries(headers.map((h, i) => [h, sanitizeCsvCell(r[i])])),
     );
-    const preview = allRows.slice(0, PREVIEW_ROWS);
 
     const job = await this.prisma.importJob.create({
       data: {
@@ -181,7 +180,15 @@ export class ImportsService {
       { entityType: dto.entityType, fileName: file.originalname, rowCount: rows.length - 1 } as any,
     );
 
-    return { id: job.id, entityType: job.entityType, columnHeaders: job.columnHeaders, rowCount: job.rowCount, preview: job.preview };
+    // 2026-12-05 审计：这里原本直接返回 job.preview（= 全部行），与注释「只回前 PREVIEW_ROWS 行」
+    // 不符，几千行导入会把整表塞进响应体。按注释语义裁剪。
+    return {
+      id: job.id,
+      entityType: job.entityType,
+      columnHeaders: job.columnHeaders,
+      rowCount: job.rowCount,
+      preview: ((job.preview ?? []) as Record<string, unknown>[]).slice(0, PREVIEW_ROWS),
+    };
   }
 
   /** 导入可映射的自定义属性（仅 IDEA / SUPPORT 有值列） */
@@ -249,8 +256,6 @@ export class ImportsService {
 
     // 枚举下拉验证 + 注释
     fields.forEach((f, i) => {
-      // 列字母（模板最多 8 列，A-H 足够；ExcelJS.utils 在部分类型版本缺失，自算）
-      const colLetter = String.fromCharCode(65 + i);
       const col = ws.getColumn(i + 1);
       col.width = Math.max(18, (f + labelOf(f)).length + 8);
 
@@ -370,7 +375,7 @@ export class ImportsService {
     }
 
     const status = errors.length === 0 ? 'COMPLETED' : success > 0 ? 'PARTIAL' : 'FAILED';
-    const result = await this.prisma.importJob.update({
+    await this.prisma.importJob.update({
       where: { id: jobId },
       data: { status, successCount: success, failCount: errors.length, errors: errors as any, completedAt: new Date() },
     });

@@ -7,6 +7,8 @@
  * - Gitee:   X-Gitee-Event 头（Push Hook / Pull Request Hook）；repository.full_name；push: ref/commits；pr: pull_request
  */
 
+import { timingSafeEqual } from 'node:crypto';
+
 export type VcsProvider = 'GITHUB' | 'GITLAB' | 'GITEE';
 
 export interface VcsCommit {
@@ -179,7 +181,7 @@ export function verifyVcsSignature(
   try {
     const a = Buffer.from(token);
     const b = Buffer.from(secret);
-    return a.length === b.length && require('crypto').timingSafeEqual(a, b);
+    return a.length === b.length && timingSafeEqual(a, b);
   } catch {
     return false;
   }
