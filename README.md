@@ -90,7 +90,7 @@ Pinecone follows an **Open Core** model: this public repository contains the **C
 
 ### Privacy & outbound traffic
 
-Pinecone makes exactly one voluntary outbound request: the update check, a single `GET` of a **public** `version.json` manifest (mirror list in `.env.example`). **No instance id, no usage data, no licence key and no entity content is transmitted** — there is no receiving server to send them to. Turn it off with `DISABLE_UPDATE_CHECK=true`, or point `UPDATE_MANIFEST_URL` at your own mirror. The former anonymous telemetry endpoints (`POST /telemetry/ping`, usage reports table) have been removed.
+Pinecone makes exactly one voluntary outbound request: the update check, a single `GET` of a **public** `version.json` manifest (mirror list in `.env.example`). No instance id, no usage data, no licence key and no entity content is transmitted. Turn it off with `DISABLE_UPDATE_CHECK=true`, or point `UPDATE_MANIFEST_URL` at your own mirror.
 
 ### Smart & UX
 - **AI capabilities (per-workspace BYO config)**: set your own OpenAI-compatible endpoint + model + API key under Settings → AI service (key encrypted at rest, only last 4 chars shown). Works with DeepSeek / Kimi / Zhipu / OpenAI / self-hosted gateway / local Ollama. Six capabilities: workspace & release summary, automated insights (rule engine + AI commentary), weekly report, subtask breakdown, feedback theme clustering, KB Q&A (retrieval + cited sources). **Every capability degrades gracefully** when unconfigured (template summary / rule results / search results) — never errors.

@@ -90,7 +90,7 @@ Pinecone 采用 **Open Core** 模式：本公开仓库包含**社区版**（全�
 
 ### 隐私与联网行为
 
-Pinecone 主动发起的出站请求只有一条：更新检查，即 `GET` 一个**公开**的 `version.json` 清单（镜像列表见 `.env.example`）。**不上传实例标识、不上传用量、不上传许可密钥、不上传任何实体内容** —— 因为没有接收端。想彻底关闭就设 `DISABLE_UPDATE_CHECK=true`；想从自己的网络提供就改 `UPDATE_MANIFEST_URL`。原先的匿名遥测接口（`POST /telemetry/ping`、用量报告表）已移除。
+Pinecone 主动发起的出站请求只有一条：更新检查，即 `GET` 一个**公开**的 `version.json` 清单（镜像列表见 `.env.example`）。不上传实例标识、不上传用量、不上传许可密钥、不上传任何实体内容。想彻底关闭就设 `DISABLE_UPDATE_CHECK=true`；想从自己的网络提供就改 `UPDATE_MANIFEST_URL`。
 
 ### 智能化与体验
 - **AI 能力（工作区级 BYO 配置）**：在「设置 → AI 服务」为每个工作区填自己的 OpenAI 兼容端点 + 模型 + API Key（Key 加密存储、只回掩码），支持 DeepSeek / Kimi / 智谱 / OpenAI / 企业网关 / 本地 Ollama。六项能力：工作区与发布摘要、自动洞察（规则引擎 + AI 评述）、自动周报、子任务 AI 拆解、反馈主题聚类、知识库问答（检索 + 引用来源）。**未配置时全部优雅降级**（模板摘要 / 规则结果 / 检索结果），不报错。
