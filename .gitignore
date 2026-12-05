@@ -100,6 +100,8 @@ deliverables/product-strategy/
 deliverables/docs/
 deliverables/docs/design-docs/
 deliverables/edition-isolation-plan-1.0.0.md
+# 内部审计资料：仅本地留存，不入公开仓库
+deliverables/audit/
 STATUS_COLORS_DESIGN.md
 
 
