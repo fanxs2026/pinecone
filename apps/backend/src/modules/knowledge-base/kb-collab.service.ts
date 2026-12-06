@@ -149,9 +149,17 @@ export class KbCollabService implements OnModuleInit, OnModuleDestroy {
           cert: readFileSync(resolve(projectRoot, certPath!)),
         })
       : undefined;
-    this.wss = new WebSocketServer(hasTls && server ? { server, path: '/kb-collab' } : { port, path: '/kb-collab' });
+    // 同 main.ts：BACKEND_BIND_HOST 为空=所有网卡（Docker），便携包设 127.0.0.1。
+    // 无 TLS 分支走 WebSocketServer 自己的 listen，必须把 host 一起传进去，
+    // 否则该分支会静默监听所有网卡，与主 API 的绑定策略不一致。
+    const bindHost = (process.env.BACKEND_BIND_HOST || '').trim();
+    this.wss = new WebSocketServer(
+      hasTls && server
+        ? { server, path: '/kb-collab' }
+        : { port, host: bindHost || undefined, path: '/kb-collab' },
+    );
     // 显式 https server 时需手动 listen（WebSocketServer({ server }) 不监听端口）
-    if (hasTls && server) server.listen(port);
+    if (hasTls && server) server.listen(port, bindHost || undefined);
     this.wss.on('connection', (conn, req) => {
       // 鉴权：只认 httpOnly cookie `pinecone-access`（同站 ws 握手自动携带）。
       // P2-7（2026-12-03 安全审计）：移除 `?token=` 查询参数通道——JWT 落在 URL 里会进

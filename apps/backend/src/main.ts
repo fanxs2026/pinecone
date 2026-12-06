@@ -211,9 +211,13 @@ async function bootstrap() {
     }
   }
 
-  await app.listen(port);
+  // BACKEND_BIND_HOST 留空时监听所有网卡（Docker / 托管部署的默认行为）。
+  // 便携包把它设为 127.0.0.1：对外只由 Caddy 提供 HTTPS，内部端口不暴露到局域网。
+  const bindHost = (process.env.BACKEND_BIND_HOST || '').trim();
+  if (bindHost) await app.listen(port, bindHost);
+  else await app.listen(port);
   const scheme = httpsOptions ? 'https' : 'http';
-  console.log(`Pinecone API running on ${scheme}://localhost:${port}`);
+  console.log(`Pinecone API running on ${scheme}://${bindHost || 'localhost'}:${port}`);
   if (process.env.NODE_ENV !== 'production') {
     console.log(`Swagger docs at ${scheme}://localhost:${port}/api/docs`);
   }
