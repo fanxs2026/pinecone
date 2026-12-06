@@ -74,6 +74,8 @@ scripts/ui-smoke/shots/
 Thumbs.db
 
 # HTTPS 证书（本地自签名，不提交；生产证书也不入库）
+# 无前导斜杠：忽略任意层级的 certs/，防止 gen-cert.js 在仓库内误运行时
+# 把私钥写进 scripts/certs/ 后被提交。发布包不再分发任何证书。
 certs/
 
 # ── 公开仓库安全：含测试凭据的开发脚本/报告（本地保留，不提交）──

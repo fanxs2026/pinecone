@@ -46,6 +46,10 @@ const pick = (key, fallback) => process.env[key] || fromFile[key] || fallback;
 const backendPort = Number(pick('BACKEND_PORT', 3000));
 const frontendPort = Number(pick('FRONTEND_PORT', 6173));
 const kbCollabPort = Number(pick('KB_COLLAB_PORT', 3002));
+// Only Caddy (6173) is meant to be reachable from the LAN. Next's own port
+// speaks plain HTTP by design, so binding it to loopback removes the only
+// unencrypted listener an outside host could otherwise reach directly.
+const frontendBindHost = pick('FRONTEND_BIND_HOST', '127.0.0.1');
 
 const cfg = { backendPort, frontendPort, kbCollabPort };
 if (String(pick('HTTPS_ENABLED', 'false')).toLowerCase() === 'true') cfg.secureApi = true;
@@ -70,7 +74,7 @@ if (!cfg.apiUrl) {
     '[frontend] api base auto-derived: <page protocol>//<page host>:' + backendPort + '/api'
   );
 }
-console.log('[frontend] listening on port ' + frontendPort);
+console.log('[frontend] listening on ' + frontendBindHost + ':' + frontendPort);
 
 const child = spawn(process.execPath, [path.join(PKG, 'apps', 'frontend', 'server.js')], {
   cwd: PKG,
@@ -79,7 +83,7 @@ const child = spawn(process.execPath, [path.join(PKG, 'apps', 'frontend', 'serve
     ...process.env,
     NODE_ENV: 'production',
     PORT: String(frontendPort),
-    HOSTNAME: '0.0.0.0',
+    HOSTNAME: frontendBindHost,
   },
 });
 

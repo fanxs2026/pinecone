@@ -44,7 +44,7 @@ const BUILD_FRONTEND = hasFlag('--build-frontend');
 // Reuse apps/backend/.ee-build/dist when it already contains a fixed build.
 // Saves a full recompile; only safe when backend sources are unchanged since.
 const REUSE_EE_BUILD = hasFlag('--reuse-ee-build');
-const API_URL = getArg('api-url', 'http://localhost:3000/api');
+const API_URL = getArg('api-url', 'https://localhost:6173/api');
 // NOTE: licences are deliberately NOT baked into release packages. A licence is
 // per-customer material and is delivered separately by scripts/license-issue.js
 // (dist/licenses/<id>.env). The package always ships an empty PINE_LICENSE_KEY.
@@ -132,6 +132,117 @@ function sizeOf(p) {
     } else if (st.isFile()) total += st.size;
   }
   return total;
+}
+
+// ---------------------------------------------------------------- Caddy source
+//
+// The portable bundle ships Caddy as a single static binary so customers get
+// HTTPS out of the box. On the CI runner (windows-latest) we fetch the official
+// release; locally an already-installed copy (winget / --caddy) is preferred
+// because the caddyserver.com endpoint is slow from some networks.
+const CADDY_VERSION = '2.11.9';
+const CADDY_URL =
+  'https://github.com/caddyserver/caddy/releases/download/v' + CADDY_VERSION +
+  '/caddy_' + CADDY_VERSION + '_windows_amd64.zip';
+const CADDY_CHECKSUMS_URL =
+  'https://github.com/caddyserver/caddy/releases/download/v' + CADDY_VERSION + '/checksums.txt';
+const CADDY_ZIP_NAME = 'caddy_' + CADDY_VERSION + '_windows_amd64.zip';
+const CADDY_CACHE = path.join(CACHE, 'caddy.exe');
+
+function findWingetCaddy() {
+  const base = path.join(
+    process.env.LOCALAPPDATA || '', 'Microsoft', 'WinGet', 'Packages'
+  );
+  try {
+    for (const d of fs.readdirSync(base)) {
+      if (!/^CaddyServer\.Caddy_/i.test(d)) continue;
+      const exe = path.join(base, d, 'caddy.exe');
+      if (fs.existsSync(exe)) return exe;
+    }
+  } catch { /* winget not installed */ }
+  return null;
+}
+
+function downloadCaddy() {
+  const zip = path.join(CACHE, 'caddy-' + CADDY_VERSION + '.zip');
+  ensureDir(CACHE);
+  log('caddy: downloading', CADDY_VERSION, 'from GitHub releases ...');
+  try {
+    // curl.exe ships with Windows 10+, follows redirects and fails loudly.
+    execFileSync('curl', [
+      '-fL', '--retry', '3', '--retry-delay', '2', '-o', zip, CADDY_URL,
+    ], { stdio: 'inherit' });
+  } catch {
+    fail(
+      'cannot download Caddy ' + CADDY_VERSION + '.\n' +
+        '  Provide a local binary instead: --caddy=<path-to-caddy.exe> or CADDY_EXE=<path>.'
+    );
+  }
+  const stat = fs.statSync(zip);
+  if (stat.size < 1000000) fail('downloaded Caddy zip looks truncated (' + stat.size + ' bytes)');
+
+  // Verify SHA-256 against the release checksums file. A compromised release
+  // asset must never be shipped inside a customer package.
+  const sums = path.join(CACHE, 'caddy-checksums.txt');
+  try {
+    execFileSync('curl', ['-fsSL', '--retry', '3', '-o', sums, CADDY_CHECKSUMS_URL], { stdio: 'ignore' });
+    const line = fs.readFileSync(sums, 'utf8').split(/\r?\n/)
+      .find((l) => l.trim().endsWith(CADDY_ZIP_NAME));
+    if (!line) fail('checksums.txt has no entry for ' + CADDY_ZIP_NAME);
+    const expected = line.trim().split(/\s+/)[0].toLowerCase();
+    const actual = crypto.createHash('sha256').update(fs.readFileSync(zip)).digest('hex');
+    if (expected !== actual) {
+      fail('Caddy checksum mismatch (expected ' + expected + ', got ' + actual + ')');
+    }
+    log('caddy: sha256 verified');
+  } catch (e) {
+    if (e && e.message && e.message.startsWith('[pack]')) throw e;
+    fail('cannot verify Caddy checksum: ' + (e && e.message ? e.message : String(e)));
+  }
+
+  // Windows has Expand-Archive built in; use it so no extra unzip tool is needed.
+  execFileSync('powershell', [
+    '-NoProfile', '-Command',
+    'Expand-Archive -LiteralPath "' + zip + '" -DestinationPath "' + CACHE + '" -Force',
+  ], { stdio: 'ignore' });
+  const extracted = path.join(CACHE, 'caddy.exe');
+  if (!fs.existsSync(extracted)) fail('caddy.exe not found after extracting ' + zip);
+  return extracted;
+}
+
+function caddyVersion(exe) {
+  try {
+    const out = execFileSync(exe, ['version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const m = out.match(/^v?(\d+\.\d+\.\d+)/);
+    return m ? m[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveCaddy() {
+  const explicit = getArg('caddy', process.env.CADDY_EXE || '');
+  if (explicit) {
+    if (!fs.existsSync(explicit)) fail('--caddy path not found: ' + explicit);
+    const v = caddyVersion(explicit);
+    if (!v) fail('--caddy binary is not executable: ' + explicit);
+    log('caddy: using explicit binary', explicit, '(v' + v + ')');
+    return explicit;
+  }
+  if (fs.existsSync(CADDY_CACHE)) {
+    const v = caddyVersion(CADDY_CACHE);
+    if (v === CADDY_VERSION) {
+      log('caddy: using cache', path.relative(ROOT, CADDY_CACHE), '(v' + v + ')');
+      return CADDY_CACHE;
+    }
+    log('caddy: cache version mismatch (' + v + ' != ' + CADDY_VERSION + '), re-downloading');
+  }
+  const winget = findWingetCaddy();
+  if (winget) {
+    log('caddy: using winget install', winget);
+    return winget;
+  }
+  return downloadCaddy();
 }
 
 // ---------------------------------------------------------------- prune rules
@@ -632,24 +743,39 @@ function writeEnv() {
     'PINE_LICENSE_KEY=',
     '',
     '# --- network ---',
+    '# Caddy terminates TLS on 6173 and proxies to the frontend on 6174.',
+    '# Do not change FRONTEND_PORT to 6173 - that is Caddy\'s listener.',
     'BACKEND_PORT=3000',
-    'FRONTEND_PORT=6173',
+    'FRONTEND_PORT=6174',
     'KB_COLLAB_PORT=3002',
-    'FRONTEND_URL=http://localhost:6173',
+    'FRONTEND_URL=https://localhost:6173',
     'API_URL=' + API_URL,
-    'WS_URL=' + API_URL.replace(/\/api$/, '') + '/ws',
-    'HTTPS_ENABLED=false',
-    'COOKIE_SECURE=false',
-    'TRUST_PROXY=false',
+    'WS_URL=' + API_URL.replace(/\/api$/, '').replace(/^https:/, 'wss:').replace(/^http:/, 'ws:') + '/ws',
+    '',
+    '# --- https ---',
+    '# Backend TLS on 3000/3002. The certificate is generated PER INSTANCE on',
+    '# first start (bin/gen-cert.js) and never shipped: no shared private key.',
+    '# The browser never sees it - Caddy terminates TLS and proxies on loopback.',
+    'HTTPS_ENABLED=true',
+    'HTTPS_CERT_PATH=certs/pinecone.crt',
+    'HTTPS_KEY_PATH=certs/pinecone.key',
+    'COOKIE_SECURE=true',
+    '# Express trust proxy expects an IP/CIDR or "loopback" - NOT the string "true".',
+    'TRUST_PROXY=loopback',
+    '# Keep every internal port off the LAN; Caddy 6173 is the only public listener.',
+    'BACKEND_BIND_HOST=127.0.0.1',
+    '# Next.js itself only speaks plain HTTP - bind it to loopback, never the LAN.',
+    'FRONTEND_BIND_HOST=127.0.0.1',
     '',
     '# Allow browser calls from the same host on other ports (LAN IP access).',
     '# Docker/hosted deployments keep the strict FRONTEND_URL allowlist (omit this).',
     'CORS_ALLOW_SAME_HOST=true',
     '',
-    '# Frontend talks to the backend at <page host>:BACKEND_PORT automatically.',
-    '# Only set these if the API lives behind a reverse proxy on another path/host.',
-    '# RUNTIME_API_URL=http://192.168.1.50:3000/api',
-    '# RUNTIME_WS_URL=ws://192.168.1.50:3000/ws',
+    '# Frontend talks to the backend through Caddy on the SAME origin as the page.',
+    '# Relative paths keep LAN access working (no hardcoded localhost/hostname).',
+    'RUNTIME_API_URL=/api',
+    'RUNTIME_WS_URL=/ws',
+    'KB_COLLAB_URL=/kb-collab',
     '',
     '# --- redis is OPTIONAL: leave blank to use in-memory fallback (single instance) ---',
     'REDIS_URL=',
@@ -737,7 +863,24 @@ const START_BAT = [
   '  timeout /t 8 /nobreak >nul',
   ')',
   '',
-  'echo [1/4] Starting backend on http://localhost:3000 ...',
+  'if not exist "bin\\caddy.exe" (',
+  '  echo ERROR: bin\\caddy.exe is missing. The package is incomplete.',
+  '  pause',
+  '  exit /b 1',
+  ')',
+  '',
+  'rem --- TLS: each instance generates its own certificate (never shipped).',
+  'rem     Always call the generator: it is idempotent when the pair is intact,',
+  'rem     and it also repairs a half-written pair (crt present but key missing).',
+  'echo [0/4] Preparing TLS certificate ...',
+  '"node\\node.exe" "bin\\gen-cert.js"',
+  'if errorlevel 1 (',
+  '  echo ERROR: certificate generation failed - see the message above.',
+  '  pause',
+  '  exit /b 1',
+  ')',
+  '',
+  'echo [1/4] Starting backend on internal port 3000 ...',
   'start "pinecone-backend" /min /d "%~dp0" cmd /c "bin\\run-backend.cmd"',
   '',
   'echo [2/4] Waiting for backend ...',
@@ -746,31 +889,35 @@ const START_BAT = [
   'rem --- first-deploy admin hint: backend logs FIRST-RUN-ADMIN-PENDING when the',
   'rem     users table is empty and FIRST_USER_BECOMES_ADMIN=true. The backend',
   'rem     window is minimized, so repeat it here where the operator can see it.',
-  'set FEPORT=6173',
-  'for /f "tokens=2 delims==" %%i in (\'findstr /b /c:"FRONTEND_PORT=" ".env"\') do set FEPORT=%%i',
   'findstr /C:"FIRST-RUN-ADMIN-PENDING" "logs\\backend.log" >nul 2>&1',
   'if not errorlevel 1 (',
   '  echo.',
   '  echo ============================================================',
   '  echo   FIRST DEPLOY - NO USER ACCOUNT YET',
   '  echo   The FIRST account you register becomes the platform admin.',
-  '  echo   Register now: http://localhost:%FEPORT%',
+  '  echo   Register now: https://localhost:6173',
   '  echo   Afterwards set FIRST_USER_BECOMES_ADMIN=false in .env',
   '  echo ============================================================',
   '  echo.',
   '  timeout /t 10 /nobreak >nul',
   ')',
   '',
-  'echo [3/4] Starting frontend on http://localhost:6173 ...',
+  'echo [3/4] Starting frontend on internal port 6174 ...',
   'start "pinecone-frontend" /min /d "%~dp0" cmd /c "node\\node.exe bin\\run-frontend.js > logs\\frontend.log 2>&1"',
   '',
-  'echo [4/4] Opening browser ...',
-  'timeout /t 6 /nobreak >nul',
-  'start "" "http://localhost:6173"',
+  'echo [4/4] Starting Caddy HTTPS proxy on https://localhost:6173 ...',
+  'start "pinecone-caddy" /min /d "%~dp0" cmd /c "bin\\caddy.exe run --config Caddyfile > logs\\caddy.log 2>&1"',
+  'echo Waiting for Caddy ...',
+  'timeout /t 5 /nobreak >nul',
+  'start "" "https://localhost:6173"',
   '',
   'echo.',
-  'echo Pinecone is running. Logs: logs\\backend.log  logs\\frontend.log',
-  'echo Close the two minimized windows (or run stop.bat) to shut down.',
+  'echo Pinecone is running at https://localhost:6173',
+  'echo Logs: logs\\backend.log  logs\\frontend.log  logs\\caddy.log',
+  'echo Close the three minimized windows (or run stop.bat) to shut down.',
+  'echo.',
+  'echo HTTPS note: Caddy installs its local root CA into your Windows trust store',
+  'echo on first run. If the browser still warns, fully restart the browser once.',
   'echo.',
   'pause',
 ].join('\r\n');
@@ -794,6 +941,8 @@ const STOP_BAT = [
   'echo Stopping Pinecone ...',
   'powershell -NoProfile -ExecutionPolicy Bypass -Command ^',
   '  "Get-CimInstance Win32_Process -Filter \\"Name=\'node.exe\'\\" | Where-Object { $_.CommandLine -like \'*apps\\*dist\\main.js*\' -or $_.CommandLine -like \'*apps\\*server.js*\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"',
+  'powershell -NoProfile -ExecutionPolicy Bypass -Command ^',
+  '  "Get-CimInstance Win32_Process -Filter \\"Name=\'caddy.exe\'\\" | Where-Object { $_.CommandLine -like \'*Caddyfile*\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"',
   'echo Done.',
   'timeout /t 2 /nobreak >nul',
 ].join('\r\n');
@@ -839,8 +988,10 @@ function buildReadme() {
   }
 
   step('Start', [
-    'Double-click start.bat. The browser opens http://localhost:6173',
-    'Two minimized windows hold the backend and frontend; logs\\ has their output.',
+    'Double-click start.bat. The browser opens https://localhost:6173',
+    'Three minimized windows hold the backend, frontend and Caddy; logs\\ has their output.',
+    'Caddy installs its local root CA into Windows on first run. If the browser',
+    'still shows a certificate warning, fully close and reopen the browser once.',
   ]);
 
   step('Create the administrator (FIRST RUN ONLY)', [
@@ -903,10 +1054,11 @@ function buildReadme() {
     '  logs\\frontend.log   frontend output',
     '',
     'Ports and access',
-    '  3000  backend API   (/api, /api/docs)',
-    '  6173  web UI',
+    '  6173  web UI + API over HTTPS (Caddy, the only browser-facing port)',
+    '  6174  frontend internal HTTP (do not open in a browser)',
+    '  3000  backend API internal HTTPS (/api, /api/docs)',
     '  Both are configurable in .env: BACKEND_PORT / FRONTEND_PORT.',
-    '  Other machines on the LAN use http://<this-machine-ip>:6173',
+    '  LAN access uses https://<this-machine-ip>:6173 with a matching certificate.',
     '',
     'Notes',
     '  - Uploaded files live in uploads\\',
@@ -970,8 +1122,10 @@ function buildReadmeZh() {
   }
 
   step('启动', [
-    '双击 start.bat，浏览器会自动打开 http://localhost:6173',
-    '会弹出两个最小化的窗口分别运行后端与前端，输出在 logs\\ 目录下。',
+    '双击 start.bat，浏览器会自动打开 https://localhost:6173',
+    '会弹出三个最小化的窗口分别运行后端、前端与 Caddy，输出在 logs\\ 目录下。',
+    'Caddy 首次运行会把本地根证书装入 Windows 信任库。若浏览器仍提示证书',
+    '警告，把浏览器完全关闭后重开一次即可。',
   ]);
 
   step('创建管理员账号（仅首次部署）', [
@@ -1046,10 +1200,11 @@ function buildReadmeZh() {
     '  logs\\frontend.log   前端输出',
     '',
     '端口与访问',
-    '  3000  后端 API（/api、/api/docs）',
-    '  6173  Web 界面',
+    '  6173  Web 界面 + API（HTTPS，由 Caddy 提供，浏览器唯一入口）',
+    '  6174  前端内部 HTTP（不要直接用浏览器打开）',
+    '  3000  后端 API 内部 HTTPS（/api、/api/docs）',
     '  两者都可在 .env 修改：BACKEND_PORT / FRONTEND_PORT',
-    '  局域网其他机器访问：http://<本机IP>:6173',
+    '  局域网其他机器访问：https://<本机IP>:6173（需匹配证书）',
     '',
     '注意事项',
     '  - 上传的文件在 uploads\\',
@@ -1127,6 +1282,22 @@ function writeLaunchers() {
   }
   ensureDir(path.join(STAGE, 'bin'));
   fs.writeFileSync(path.join(STAGE, 'bin', 'run-backend.cmd'), RUN_BACKEND, 'ascii');
+
+  // Caddy: HTTPS entry point. Browser -> 6173 (Caddy TLS) -> 6174 frontend / 3000 API.
+  const caddySrc = resolveCaddy();
+  fs.copyFileSync(caddySrc, path.join(STAGE, 'bin', 'caddy.exe'));
+  fs.copyFileSync(
+    path.join(__dirname, 'portable', 'Caddyfile'),
+    path.join(STAGE, 'Caddyfile')
+  );
+  // NO certificate is shipped: a shared private key in a public repo is a real
+  // risk. Each instance generates its own on first start via bin/gen-cert.js.
+  fs.copyFileSync(
+    path.join(__dirname, 'portable', 'gen-cert.js'),
+    path.join(STAGE, 'bin', 'gen-cert.js')
+  );
+  log('caddy: bundled at bin/caddy.exe (' + MB(fs.statSync(caddySrc).size) + ')');
+
   fs.copyFileSync(
     path.join(__dirname, 'portable', 'run-frontend.js'),
     path.join(STAGE, 'bin', 'run-frontend.js')

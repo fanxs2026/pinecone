@@ -1,0 +1,63 @@
+# Pinecone portable - local HTTPS entry point (Caddy)
+# Browser URL: https://localhost:6173
+#
+# All browser traffic terminates here on ONE trusted certificate (Caddy's local
+# CA, installed into the Windows trust store on first run). Upstreams keep their
+# own per-instance self-signed cert on loopback only.
+#
+#   /api/*        -> backend REST     https://127.0.0.1:3000
+#   /ws/*         -> backend SocketIO https://127.0.0.1:3000
+#   /kb-collab/*  -> Yjs collaboration https://127.0.0.1:3002
+#   everything    -> Next.js frontend http://127.0.0.1:6174
+
+# Do not bind port 80 for HTTP->HTTPS redirects (port 80 may be unavailable).
+{
+	auto_https disable_redirects
+}
+
+https://localhost:6173 {
+	tls internal
+
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy https://127.0.0.1:3000 {
+			transport http {
+				tls_insecure_skip_verify
+			}
+		}
+	}
+
+	# Engine.IO handshake. socket.io-client treats a URL whose path is "/ws" as a
+	# NAMESPACE, while the transport still handshakes on the default /socket.io/.
+	# Missing this route makes every realtime connection 404 (verified 2026-12-06).
+	handle /socket.io/* {
+		reverse_proxy https://127.0.0.1:3000 {
+			transport http {
+				tls_insecure_skip_verify
+			}
+		}
+	}
+
+	handle /ws/* {
+		reverse_proxy https://127.0.0.1:3000 {
+			transport http {
+				tls_insecure_skip_verify
+			}
+		}
+	}
+
+	# Yjs collaboration. Do NOT add flush_interval here: it breaks the WS
+	# handshake against this upstream (verified 2026-12-06).
+	handle /kb-collab/* {
+		reverse_proxy https://127.0.0.1:3002 {
+			transport http {
+				tls_insecure_skip_verify
+			}
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:6174
+	}
+}
