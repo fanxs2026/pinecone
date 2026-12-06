@@ -150,18 +150,27 @@ export class MfaService {
     });
     if (!u || !u.totpEnabled || !u.totpSecret) return false;
 
-    const secret = decryptSecret(u.totpSecret);
-    if (verifyTotp(secret, code)) return true;
-
-    // 恢复码分支
+    // 恢复码优先：即使 TOTP 密钥因实例密钥轮换/数据损坏无法解密，
+    // 用户仍可用恢复码登录并完成重新绑定，不会被永久锁死。
     const hashed = hashRecoveryCode(code ?? '');
-    if (!u.totpRecoveryCodes.includes(hashed)) return false;
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { totpRecoveryCodes: u.totpRecoveryCodes.filter((h) => h !== hashed) },
-    });
-    this.logger.warn(`recovery code consumed for user ${userId}, left=${u.totpRecoveryCodes.length - 1}`);
-    return true;
+    if (u.totpRecoveryCodes.includes(hashed)) {
+      await this.prisma.user.update({
+        where: { id: userId },
+        data: { totpRecoveryCodes: u.totpRecoveryCodes.filter((h) => h !== hashed) },
+      });
+      this.logger.warn(`recovery code consumed for user ${userId}, left=${u.totpRecoveryCodes.length - 1}`);
+      return true;
+    }
+
+    let secret: string;
+    try {
+      secret = decryptSecret(u.totpSecret);
+    } catch {
+      // 降级为「验证码错误」(401)，不再抛 500。恢复码分支已在上方处理。
+      this.logger.warn(`TOTP secret undecryptable for user ${userId} (key rotated or data corrupt)`);
+      return false;
+    }
+    return verifyTotp(secret, code);
   }
 
   /** 重新生成恢复码（要求已启用 + 当前动态码有效） */
