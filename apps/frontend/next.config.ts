@@ -21,17 +21,27 @@ const withNextIntl = createNextIntlPlugin();
  * form-action 'self'、frame-ancestors 'none'——挡住外部脚本注入与点击劫持。
  */
 function buildCsp(): string {
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://localhost:3000/api';
+  const apiUrl = process.env.NEXT_PUBLIC_API_URL || '';
   let apiOrigin = '';
   let wsOrigin = '';
-  try {
-    const u = new URL(apiUrl);
-    apiOrigin = u.origin;
-    wsOrigin = `${u.protocol === 'https:' ? 'wss' : 'ws'}://${u.host}`;
-  } catch {
-    // 配置异常时退化为仅同源，不阻断页面加载
+  // 同源部署（便携包：API 用相对路径 /api，前端与后端共用 Caddy 的 6173）：
+  // connect-src 'self' 覆盖 HTTP 请求，但 MDN 明确指出部分浏览器不会把 'self'
+  // 解析到 WebSocket 协议，Socket.IO / Yjs 协作会被静默拦截。构建期不知道域名，
+  // 因此显式放行 wss:（仅同源部署需要；配了绝对地址时仍用精确 origin）。
+  let sameOriginWs = false;
+  if (!apiUrl || apiUrl.startsWith('/')) {
+    sameOriginWs = true;
+  } else {
+    try {
+      const u = new URL(apiUrl);
+      apiOrigin = u.origin;
+      wsOrigin = `${u.protocol === 'https:' ? 'wss' : 'ws'}://${u.host}`;
+    } catch {
+      // 配置异常时退化为仅同源，不阻断页面加载
+    }
   }
   const extra = [apiOrigin, wsOrigin].filter(Boolean).join(' ');
+  const connectSrc = ["'self'", sameOriginWs ? 'wss:' : '', extra].filter(Boolean).join(' ');
   return [
     "default-src 'self'",
     "script-src 'self' 'unsafe-inline'",
@@ -39,7 +49,7 @@ function buildCsp(): string {
     `img-src 'self' data: blob: ${extra}`.trim(),
     "media-src 'self' data: blob:",
     "font-src 'self' data:",
-    `connect-src 'self' ${extra}`.trim(),
+    'connect-src ' + connectSrc,
     "frame-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",

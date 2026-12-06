@@ -330,9 +330,16 @@ export function TiptapEditor({
     // B4 修复（2026-08-19 上线前全检）：kb-collab WS 地址可配置（NEXT_PUBLIC_KB_COLLAB_URL，
     // 生产经 Docker build arg 注入，如 wss://host:3002/kb-collab）；未配置时回退同源 3002
     const configured = kbCollabUrl();
+    // 相对路径（如 /kb-collab）表示「走当前页面的同源」，由 Caddy 反代到后端：
+    // WebSocket 构造函数不接受相对 URL，必须先拼成 wss://<页面 host>/kb-collab。
+    // 未配置时保留旧行为：同源 + 独立 KB_COLLAB_PORT（便携版升级前的部署形态）。
+    const hasWindow = typeof window !== 'undefined';
+    const wsProto = hasWindow && window.location.protocol === 'https:' ? 'wss' : 'ws';
     const wsUrl =
-      configured ||
-      `${typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.hostname}:${kbCollabPort()}/kb-collab`;
+      configured && configured.startsWith('/') && hasWindow
+        ? `${wsProto}://${window.location.host}${configured}`
+        : configured ||
+          `${wsProto}://${hasWindow ? window.location.hostname : 'localhost'}:${kbCollabPort()}/kb-collab`;
     const provider = new WebsocketProvider(
       wsUrl,
       collab.pageId,
