@@ -208,13 +208,56 @@ function downloadCaddy() {
     fail('cannot verify Caddy checksum: ' + (e && e.message ? e.message : String(e)));
   }
 
-  // Windows has Expand-Archive built in; use it so no extra unzip tool is needed.
-  execFileSync('powershell', [
-    '-NoProfile', '-Command',
-    'Expand-Archive -LiteralPath "' + zip + '" -DestinationPath "' + CACHE + '" -Force',
-  ], { stdio: 'ignore' });
+  // Extract with Python's zipfile first. Expand-Archive silently produced no
+  // caddy.exe on windows-latest CI (v1.1.1), with no error because stdio was
+  // ignored. Python is already required by zipIt(), so it is always available.
+  const py = findPython();
+  if (py) {
+    try {
+      execFileSync(py, ['-c',
+        'import sys,zipfile;zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])',
+        zip, CACHE,
+      ], { stdio: 'pipe' });
+    } catch (e) {
+      const detail = e && e.stderr ? e.stderr.toString().trim() : (e && e.message ? e.message : String(e));
+      fail('caddy: python zipfile extraction failed: ' + detail);
+    }
+  } else {
+    // Fallback for a box with no Python at all (the zip step will fail later
+    // anyway, but keep the download path functional for --skip-zip debugging).
+    try {
+      execFileSync('powershell', [
+        '-NoProfile', '-Command',
+        'Expand-Archive -LiteralPath "' + zip + '" -DestinationPath "' + CACHE + '" -Force',
+      ], { stdio: 'pipe' });
+    } catch (e) {
+      const detail = e && e.stderr ? e.stderr.toString().trim() : (e && e.message ? e.message : String(e));
+      fail('caddy: Expand-Archive failed: ' + detail);
+    }
+  }
+
+  // Do NOT assume caddy.exe sits at the archive root. Upstream has changed the
+  // layout before, and a nested entry would leave CACHE/caddy.exe missing even
+  // though extraction succeeded. Find it, then normalise to CACHE/caddy.exe.
+  const found = [];
+  const stack = [CACHE];
+  while (stack.length) {
+    const cur = stack.pop();
+    for (const name of fs.readdirSync(cur)) {
+      const p = path.join(cur, name);
+      let st;
+      try { st = fs.lstatSync(p); } catch { continue; }
+      if (st.isDirectory()) stack.push(p);
+      else if (name.toLowerCase() === 'caddy.exe') found.push(p);
+    }
+  }
   const extracted = path.join(CACHE, 'caddy.exe');
-  if (!fs.existsSync(extracted)) fail('caddy.exe not found after extracting ' + zip);
+  if (!found.length) {
+    fail('caddy.exe not found after extracting ' + zip +
+      '; cache entries: ' + fs.readdirSync(CACHE).join(', '));
+  }
+  if (found[0] !== extracted) fs.copyFileSync(found[0], extracted);
+  if (!caddyVersion(extracted)) fail('extracted caddy.exe is not executable: ' + extracted);
   return extracted;
 }
 
@@ -1631,9 +1674,9 @@ function writeVersionManifest() {
   return out;
 }
 
-function zipIt() {
-  const out = path.join(STAGE_ROOT, PKG_NAME + '.zip');
-  const py = ['python', 'python3', 'py'].find((c) => {
+/** First working Python command on PATH (CI and dev boxes have one). */
+function findPython() {
+  return ['python', 'python3', 'py'].find((c) => {
     try {
       execFileSync(c, ['--version'], { stdio: 'ignore' });
       return true;
@@ -1641,6 +1684,11 @@ function zipIt() {
       return false;
     }
   });
+}
+
+function zipIt() {
+  const out = path.join(STAGE_ROOT, PKG_NAME + '.zip');
+  const py = findPython();
   if (!py) fail('python not found; cannot build deflate zip');
   execFileSync(py, [path.join(__dirname, 'zip-deflate.py'), STAGE, out, '9'], {
     stdio: 'inherit',
