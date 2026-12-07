@@ -144,8 +144,12 @@ const CADDY_VERSION = '2.11.9';
 const CADDY_URL =
   'https://github.com/caddyserver/caddy/releases/download/v' + CADDY_VERSION +
   '/caddy_' + CADDY_VERSION + '_windows_amd64.zip';
+// Caddy names this asset caddy_<version>_checksums.txt, NOT checksums.txt.
+// Using the wrong name returns 404 on every fresh CI runner (no local binary
+// to fall back to), which broke the v1.1.1 release. Keep the version in sync.
 const CADDY_CHECKSUMS_URL =
-  'https://github.com/caddyserver/caddy/releases/download/v' + CADDY_VERSION + '/checksums.txt';
+  'https://github.com/caddyserver/caddy/releases/download/v' + CADDY_VERSION +
+  '/caddy_' + CADDY_VERSION + '_checksums.txt';
 const CADDY_ZIP_NAME = 'caddy_' + CADDY_VERSION + '_windows_amd64.zip';
 const CADDY_CACHE = path.join(CACHE, 'caddy.exe');
 
@@ -181,8 +185,10 @@ function downloadCaddy() {
   const stat = fs.statSync(zip);
   if (stat.size < 1000000) fail('downloaded Caddy zip looks truncated (' + stat.size + ' bytes)');
 
-  // Verify SHA-256 against the release checksums file. A compromised release
-  // asset must never be shipped inside a customer package.
+  // Verify against the release checksums file. A compromised release asset
+  // must never be shipped inside a customer package. Caddy publishes SHA-512
+  // digests (128 hex chars), not SHA-256 — pick the algorithm by digest
+  // length so a future upstream switch to SHA-256 also keeps working.
   const sums = path.join(CACHE, 'caddy-checksums.txt');
   try {
     execFileSync('curl', ['-fsSL', '--retry', '3', '-o', sums, CADDY_CHECKSUMS_URL], { stdio: 'ignore' });
@@ -190,11 +196,13 @@ function downloadCaddy() {
       .find((l) => l.trim().endsWith(CADDY_ZIP_NAME));
     if (!line) fail('checksums.txt has no entry for ' + CADDY_ZIP_NAME);
     const expected = line.trim().split(/\s+/)[0].toLowerCase();
-    const actual = crypto.createHash('sha256').update(fs.readFileSync(zip)).digest('hex');
+    const algo = expected.length === 128 ? 'sha512' : expected.length === 64 ? 'sha256' : null;
+    if (!algo) fail('unrecognised Caddy checksum length: ' + expected.length);
+    const actual = crypto.createHash(algo).update(fs.readFileSync(zip)).digest('hex');
     if (expected !== actual) {
-      fail('Caddy checksum mismatch (expected ' + expected + ', got ' + actual + ')');
+      fail('Caddy ' + algo + ' mismatch (expected ' + expected + ', got ' + actual + ')');
     }
-    log('caddy: sha256 verified');
+    log('caddy: ' + algo + ' verified');
   } catch (e) {
     if (e && e.message && e.message.startsWith('[pack]')) throw e;
     fail('cannot verify Caddy checksum: ' + (e && e.message ? e.message : String(e)));
