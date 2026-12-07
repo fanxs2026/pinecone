@@ -73,6 +73,21 @@ Frontend: `https://localhost:6173` (self-signed cert)
 
 **Env**: Root `.env` read by backend's `prisma.config.ts` (does `dotenv` from `../../.env`). Both dev servers read from root `.env`. Frontend uses `NEXT_PUBLIC_*` vars.
 
+### Runtime topologies (two different port semantics — do not mix them up)
+
+| Topology | Frontend listens on | Browser-facing entry |
+|---|---|---|
+| Local dev | Next dev with `--https` on **6173** | 6173 directly |
+| Portable package / production | Next on **6174**, plain HTTP, loopback only | **Caddy on 6173** terminates TLS and proxies |
+
+**Proxy routes the portable package relies on** (`scripts/portable/Caddyfile`): `/api/*` and
+`/socket.io/*` → `127.0.0.1:3000`, `/kb-collab/*` → `127.0.0.1:3002`, everything else → `127.0.0.1:6174`.
+
+> ⚠️ **Socket.IO path trap**: `io('/ws')` uses `/ws` as a **namespace**; the engine.io handshake
+> always happens on the default **`/socket.io/`**. A proxy that only forwards `/ws` leaves the
+> browser polling a 404 — the UI works but realtime updates and KB collaboration silently never
+> connect. Keep `/socket.io/*` in any reverse-proxy config.
+
 ## Database
 
 - PostgreSQL 18.4, Prisma 7 with `@prisma/adapter-pg` (PgAdapter)

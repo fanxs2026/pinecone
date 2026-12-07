@@ -1,6 +1,6 @@
 {
-  "latest": "1.1.0",
+  "latest": "1.1.1",
   "minVersion": "1.0.0",
-  "releasedAt": "2026-12-06",
-  "changelog": "1.1.0：三级等保加固（安全策略/会话/MFA/审计哈希链）；补齐 VCS/Slack 集成生态与 AI 能力；前端补 CSP、清理 lint 告警；依赖高危漏洞修复；打通 CE/EE 便携包打包链路。"
+  "releasedAt": "2026-12-07",
+  "changelog": "1.1.1：新增配置版本校验，启动前拦截 1.0.x 旧 .env（避免页面能开但登录报网络错误）；README 补 caddy.log 排障和全新部署升级指引。1.1.0：三级等保加固（安全策略/会话/MFA/审计哈希链）；补齐 VCS/Slack 集成生态与 AI 能力；前端补 CSP、清理 lint 告警；依赖高危漏洞修复；打通 CE/EE 便携包打包链路。"
 }

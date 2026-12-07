@@ -153,7 +153,7 @@ Pinecone 主动发起的出站请求只有一条：更新检查，即 `GET` 一�
 
 ### 1. Windows 便携版部署（推荐）
 
-**当前唯一官方发布物**：`pinecone-ce-portable-<version>-win-x64.zip`（企业版为 `pinecone-ee-portable-<version>-win-x64.zip`）。解压即用——**内置 Node 运行时，不需要 Docker、不需要装 Node、不需要 Redis**，只需要一台能连上 PostgreSQL 的 Windows 机器。包的获取：GitHub **Releases** 页（推送 `v*` tag 由 `.github/workflows/release-portable.yml` 自动构建，产物含 zip、`version.json` 与 `SHA256SUMS.txt`）或随交付提供；需要本地构建时执行 `node scripts/pack-portable.js`。
+**当前唯一官方发布物**：`pinecone-ce-portable-<version>-win-x64.zip`（企业版为 `pinecone-ee-portable-<version>-win-x64.zip`）。解压即用——**内置 Node 运行时与 Caddy，不需要 Docker、不需要装 Node、不需要 Redis**，开箱即以 HTTPS 提供服务，只需要一台能连上 PostgreSQL 的 Windows 机器。本地构建的包名可能带日期（`...-<version>-<YYYYMMDD>-win-x64.zip`），内容与 CI 产物一致。包的获取：GitHub **Releases** 页（推送 `v*` tag 由 `.github/workflows/release-portable.yml` 自动构建，产物含 zip、`version.json` 与 `SHA256SUMS.txt`）或随交付提供；需要本地构建时执行 `node scripts/pack-portable.js`。
 
 #### 环境要求
 
@@ -161,13 +161,13 @@ Pinecone 主动发起的出站请求只有一条：更新检查，即 `GET` 一�
 |---|---|
 | 操作系统 | Windows 10 / 11 x64 |
 | 数据库 | PostgreSQL 15 或更高（本机或可达网络），初始化时需要超级用户密码 |
-| 其他 | 无。不需要 Docker / Node / Redis / 编译工具链 |
+| 其他 | 无。不需要 Docker / Node / Redis / 安装 Caddy / 编译工具链（Node 与 Caddy 均已内置） |
 
 #### 部署步骤
 
 1. 解压 zip 到目标目录（路径建议不含中文与空格，保持包内目录结构）。
 2. 双击 **`setup-db.bat`**（每台机器只需一次）：按提示输入 PostgreSQL 超级用户的用户名与密码 → 脚本创建角色、数据库与全部数据表，并把 `DATABASE_URL` 与两个数据库密码写进 `.env`。
-3. 双击 **`start.bat`**：在后台启动后端（3000）与前端（6173），等待就绪后自动打开浏览器。
+3. 双击 **`start.bat`**：首次运行会为**本实例**生成一张自签证书（`certs/`），随后在后台启动后端（3000）、前端（6174）与 Caddy HTTPS 代理（6173），等待就绪后自动打开 **<https://localhost:6173>**。Caddy 会把本地根证书自动装入当前用户的 Windows 信任库；若浏览器仍提示证书警告，把浏览器完全关闭后重开一次即可。
 4. **注册第一个账号**——`FIRST_USER_BECOMES_ADMIN=true` 时，首个注册用户自动成为平台管理员。注册完成后把该值改为 `false` 并重启，避免后续注册者继承管理员权限；后续管理员邮箱写进 `REGISTRATION_ADMIN_EMAILS`（**必须单行、英文逗号分隔**）。
 5. **收紧注册（生产建议）**：把 `REGISTRATION_MODE` 从 `open` 改成 `whitelist`（仅白名单邮箱可注册）或 `invite`（需邀请码）。没有 `closed` 这个值——`whitelist` + 空白名单即等于谁都不能注册。改 `.env` 后必须重启后端。
 
@@ -179,16 +179,20 @@ Pinecone 主动发起的出站请求只有一条：更新检查，即 `GET` 一�
 | `db/schema.sql` | 不用 `setup-db.bat` 手工建库时使用的建表脚本 |
 | `uploads/` | 上传的附件（备份时一并带走） |
 | `data/kb-collab/` | 知识库协同落盘数据 |
-| `logs/backend.log` · `logs/frontend.log` | 排错第一现场 |
-| `3000` | 后端 API（`/api`、`/api/docs`）；可在 `.env` 用 `BACKEND_PORT` 改 |
-| `6173` | Web 界面；局域网访问 `http://<本机IP>:6173`；可用 `FRONTEND_PORT` 改 |
+| `certs/pinecone.crt` · `certs/pinecone.key` | 每实例首次启动时生成的自签证书（仅供内部回环使用） |
+| `logs/backend.log` · `logs/frontend.log` · `logs/caddy.log` | 排错第一现场 |
+| `6173` | **Web 界面 + API，HTTPS**——Caddy，唯一对外端口 |
+| `6174` | 前端进程，明文 HTTP，仅回环（`FRONTEND_PORT`、`FRONTEND_BIND_HOST`） |
+| `3000` | 后端 API，仅回环（`/api`、`/api/docs`）；`BACKEND_PORT`、`BACKEND_BIND_HOST` |
+| `3002` | 知识库协作（wss），仅回环；`KB_COLLAB_PORT` |
 
 #### 升级、停止与离线
 
-- **停止**：双击 `stop.bat`（或直接关掉两个最小化窗口）。
+- **停止**：双击 `stop.bat`（或直接关掉三个最小化窗口）。
 - **升级**：先 `stop.bat` → 用新包覆盖程序文件，**保留 `.env`、`uploads/`、`data/`** → 再 `start.bat`。
 - **联网行为**：启动时 `GET` 一次公开的 `version.json` 做更新检查，不上传任何数据；`DISABLE_UPDATE_CHECK=true` 可关闭，`UPDATE_MANIFEST_URL` 可指向自建镜像。
-- **对外网提供服务**：便携版以 HTTP 监听本机端口，暴露到公网请在前置 Nginx 终结 TLS（配置见下一节的「HTTPS（生产必读）」）。
+- **HTTPS**：无需额外配置。Caddy 监听 `6173` 并携带本地受信任证书，通过回环代理到前后端；其余端口一律只绑 `127.0.0.1`。若要用公网可信任证书（真实域名、无浏览器警告），把 Caddy 站点地址改成你的域名，并用 `tls <cert> <key>` 取代 `tls internal`；或按下一节方式在前置 Nginx 终结 TLS。
+- **局域网访问**：其他机器用 `https://<本机IP>:6173`。因为随包证书只覆盖 `localhost`，除非换成含对应 IP/域名的证书，否则会看到一次性的浏览器警告。
 
 #### 常见问题
 
@@ -197,7 +201,9 @@ Pinecone 主动发起的出站请求只有一条：更新检查，即 `GET` 一�
 | `start.bat` 提示 `.env` 仍含 `CHANGE_ME` | 还没跑 `setup-db.bat`，或没改数据库密码 |
 | 后端日志报 `table ... does not exist` | 数据库未初始化：先跑 `setup-db.bat` |
 | 页面能打开但接口全 401 / 500 | 3000 端口被占用，或 `DATABASE_URL` 指向了错误的库 |
-| 局域网打不开 | 检查 Windows 防火墙是否放行 6173 |
+| 浏览器提示证书警告 | Caddy 本地根证书尚未被信任——重启浏览器；也可手动导入 `certs/pinecone.crt` |
+| 实时通知 / 知识库协作一直连不上 | 6173 已放行，但 `/socket.io/*` 必须能到达后端——不要改动 `Caddyfile` 的路由 |
+| 局域网打不开 | 检查 Windows 防火墙是否放行 6173（只需放行这一个端口） |
 
 ### 2. Docker Compose 自建部署（可选）
 
@@ -399,10 +405,9 @@ scripts/release-images.sh <version> ce         # 可选：自建 Docker 镜像�
 | [部署说明（中文）](deliverables/deployment-pinecone-CN.md) | 三选一：Windows 便携包 / Docker Compose 自建 / 源码 |
 | 便携版使用说明（随包） | 解压后的 `README_zh_cn.txt` / `README.txt`，含建库、启动、首个管理员、升级与排错 |
 | [企业 SSO 对接指南](deliverables/sso-enterprise-guide-1.0.0.md) | OIDC / SAML / SCIM IdP 配置速查 |
-| [用户手册 2.2（源文件）](deliverables/docs/user-manual-2.2/README.md) | 18 章中文操作手册，仓库内维护并同步到产品知识库 |
+| [用户手册 1.1（源文件）](deliverables/docs/user-manual-1.1/README.md) | 18 章中文操作手册，仓库内维护并同步到产品知识库 |
 | [USER-GUIDE.md](docs/USER-GUIDE.md) | 单文件离线手册 |
 
-> 产品内「知识库」是手册内容的唯一事实来源；`deliverables/docs/user-manual-2.2/` 是其 Markdown 快照，两处同步更新。
 
 ---
 

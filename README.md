@@ -153,7 +153,7 @@ Pinecone makes exactly one voluntary outbound request: the update check, a singl
 
 ### 1. Windows Portable Package (Recommended)
 
-**The only official distribution artifact** is `pinecone-ce-portable-<version>-win-x64.zip` (Enterprise: `pinecone-ee-portable-<version>-win-x64.zip`). Unzip and run — the package **bundles its own Node runtime and needs no Docker, no Node install and no Redis**. All it requires is a Windows machine that can reach PostgreSQL. Download it from the GitHub **Releases** page (pushing a `v*` tag triggers `.github/workflows/release-portable.yml`, which publishes the zip plus `version.json` and `SHA256SUMS.txt`), or from your delivery contact; build locally with `node scripts/pack-portable.js`.
+**The only official distribution artifact** is `pinecone-ce-portable-<version>-win-x64.zip` (Enterprise: `pinecone-ee-portable-<version>-win-x64.zip`). Unzip and run — the package **bundles its own Node runtime and Caddy, needs no Docker, no Node install and no Redis**, and serves HTTPS out of the box. All it requires is a Windows machine that can reach PostgreSQL. Local builds may append a build date to the file name (`...-<version>-<YYYYMMDD>-win-x64.zip`); the contents are identical. Download it from the GitHub **Releases** page (pushing a `v*` tag triggers `.github/workflows/release-portable.yml`, which publishes the zip plus `version.json` and `SHA256SUMS.txt`), or from your delivery contact; build locally with `node scripts/pack-portable.js`.
 
 #### Requirements
 
@@ -161,13 +161,13 @@ Pinecone makes exactly one voluntary outbound request: the update check, a singl
 |---|---|
 | OS | Windows 10 / 11 x64 |
 | Database | PostgreSQL 15 or newer (local or reachable); superuser credentials needed once for initialisation |
-| Other | None. No Docker / Node / Redis / toolchain |
+| Other | None. No Docker / Node / Redis / Caddy install / toolchain — Node and Caddy are bundled |
 
 #### Steps
 
 1. Unzip the package into its target directory (avoid non-ASCII / spaces in the path; keep the folder layout intact).
 2. Double-click **`setup-db.bat`** (once per machine). Enter the PostgreSQL superuser name and password; the script creates the role, the database and all tables, then writes `DATABASE_URL` plus both DB passwords into `.env`.
-3. Double-click **`start.bat`**. It launches the backend (3000) and the frontend (6173) minimised, waits for readiness and opens the browser.
+3. Double-click **`start.bat`**. On the first run it generates this installation's own TLS certificate (`certs/`), then launches the backend (3000), the frontend (6174) and the Caddy HTTPS proxy (6173) minimised, waits for readiness and opens **<https://localhost:6173>**. Caddy installs its local root CA into the current user's Windows trust store automatically; if the browser still warns, fully close and reopen it once.
 4. **Register the first account** — with `FIRST_USER_BECOMES_ADMIN=true` the first registered user becomes the platform admin. Afterwards set it to `false` and restart, then add further admins via `REGISTRATION_ADMIN_EMAILS` (**single line, comma-separated** — multi-line is silently ignored).
 5. **Tighten registration (recommended for production)**: change `REGISTRATION_MODE` from `open` to `whitelist` or `invite`. There is no `closed` value — `whitelist` with an empty list simply blocks everyone. Restart the backend after editing `.env`.
 
@@ -179,16 +179,20 @@ Pinecone makes exactly one voluntary outbound request: the update check, a singl
 | `db/schema.sql` | Schema used when initialising the database manually |
 | `uploads/` | Uploaded attachments (include in backups) |
 | `data/kb-collab/` | Knowledge-base collaboration state |
-| `logs/backend.log` · `logs/frontend.log` | First place to look when debugging |
-| `3000` | Backend API (`/api`, `/api/docs`); override with `BACKEND_PORT` |
-| `6173` | Web UI; LAN access via `http://<host-ip>:6173`; override with `FRONTEND_PORT` |
+| `certs/pinecone.crt` · `certs/pinecone.key` | Per-installation self-signed certificate, generated on first start (upstream-only) |
+| `logs/backend.log` · `logs/frontend.log` · `logs/caddy.log` | First place to look when debugging |
+| `6173` | **Web UI + API over HTTPS** — Caddy, the only browser-facing port |
+| `6174` | Frontend process, plain HTTP, loopback only (`FRONTEND_PORT`, `FRONTEND_BIND_HOST`) |
+| `3000` | Backend API, loopback only (`/api`, `/api/docs`); `BACKEND_PORT`, `BACKEND_BIND_HOST` |
+| `3002` | Knowledge-base collaboration (wss), loopback only; `KB_COLLAB_PORT` |
 
 #### Upgrade, stop, offline
 
-- **Stop**: run `stop.bat` (or close the two minimised windows).
+- **Stop**: run `stop.bat` (or close the three minimised windows).
 - **Upgrade**: `stop.bat` → replace the program files, **keep `.env`, `uploads/` and `data/`** → `start.bat`.
 - **Network behaviour**: one `GET` of the public `version.json` at startup for the update check; nothing is uploaded. Set `DISABLE_UPDATE_CHECK=true` to disable, or point `UPDATE_MANIFEST_URL` at your own mirror.
-- **Exposing it publicly**: the package serves HTTP on local ports. Terminate TLS in front of it with Nginx (see the "HTTPS" section under section 2).
+- **HTTPS**: no setup needed. Caddy listens on `6173` with a locally-trusted certificate and proxies to the backend and frontend over loopback; every other port stays bound to `127.0.0.1`. For a publicly trusted certificate (real domain, no browser warning), point the Caddy site address at your domain and use `tls <cert> <key>` instead of `tls internal` — or put Nginx in front as shown in section 2.
+- **LAN access**: other machines use `https://<host-ip>:6173`. Because the bundled certificate only covers `localhost`, expect a one-time browser warning unless you install a certificate with the matching IP/domain.
 
 #### Troubleshooting
 
@@ -197,7 +201,9 @@ Pinecone makes exactly one voluntary outbound request: the update check, a singl
 | `start.bat` says `.env` still contains `CHANGE_ME` | `setup-db.bat` was not run, or DB passwords were not set |
 | Backend log shows `table ... does not exist` | Database not initialised — run `setup-db.bat` |
 | UI loads but every API call returns 401 / 500 | Port 3000 taken, or `DATABASE_URL` points at the wrong database |
-| LAN clients cannot connect | Allow port 6173 through Windows Firewall |
+| Browser shows a certificate warning | Caddy's local CA not trusted yet — restart the browser; `certs/pinecone.crt` can also be imported manually |
+| Realtime notifications / KB collaboration never connect | Port 6173 open, but `/socket.io/*` must reach the backend — do not edit the `Caddyfile` routes |
+| LAN clients cannot connect | Allow port 6173 through Windows Firewall (only `6173` needs to be open) |
 
 ### 2. Docker Compose (Self-Built, Optional)
 
@@ -401,10 +407,9 @@ scripts/release-images.sh <version> ce         # optional: self-built Docker ima
 | [Deployment Guide (CN)](deliverables/deployment-pinecone-CN.md) | 三选一：Windows 便携包 / Docker Compose 自建 / 源码 |
 | Portable package guide (shipped) | `README.txt` / `README_zh_cn.txt` inside the unzipped package — DB setup, start, first admin, upgrade, troubleshooting |
 | [Enterprise SSO Guide](deliverables/sso-enterprise-guide-1.0.0.md) | OIDC / SAML / SCIM IdP config cheat-sheet |
-| [User Manual 2.2 (source)](deliverables/docs/user-manual-2.2/README.md) | 18-chapter Chinese end-user manual, maintained in this repo and published in the in-product Knowledge Base |
+| [User Manual 1.1 (source)](deliverables/docs/user-manual-1.1/README.md) | 18-chapter Chinese end-user manual, maintained in this repo and published in the in-product Knowledge Base |
 | [USER-GUIDE.md](docs/USER-GUIDE.md) | Single-file offline manual |
 
-> The in-product Knowledge Base is the source of truth for manual content; `deliverables/docs/user-manual-2.2/` is its Markdown snapshot. Both are updated together.
 
 ---
 

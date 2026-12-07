@@ -2,22 +2,25 @@
 
 ## Architecture
 
+便携包形态（浏览器只接触 6173，其余端口全部绑定 127.0.0.1）：
+
 ```
-┌─────────────┐     ┌─────────────┐     ┌─────────────┐
-│  Frontend    │────▶│  Backend    │────▶│  PostgreSQL  │
-│  Next.js 16  │     │  NestJS 11  │     │  18.4        │
-│  Port 6173   │     │  Port 3000  │     │  Port 5432   │
-└─────────────┘     │  + WebSocket │     └─────────────┘
-                    │  Socket.IO   │     ┌─────────────┐
-                    └─────────────┘     │  Redis 7     │
-                                        └─────────────┘
+Browser ──HTTPS:6173──▶ Caddy（TLS 终结，唯一对外端口）
+                          ├─ /api/*        → Backend   NestJS     127.0.0.1:3000
+                          ├─ /socket.io/*  → Backend   Socket.IO  127.0.0.1:3000
+                          ├─ /kb-collab/*  → KB collab (wss)      127.0.0.1:3002
+                          └─ 其余           → Frontend  Next.js    127.0.0.1:6174
+                                             Backend ──▶ PostgreSQL 127.0.0.1:5432
 ```
+
+> Docker / 源码运行形态下没有内置 Caddy，由前置反向代理（Nginx 等）终结 TLS，
+> 此时前端对外端口仍是 6173、后端 3000，见后文「HTTPS / 反向代理」章节。
 
 ## 部署方式选择
 
 | 方式 | 适用场景 | 依赖 | 产物 |
 |---|---|---|---|
-| **Windows 便携包（推荐）** | 客户现场、Windows 单机或小团队 | Windows 10/11 x64 + PostgreSQL 15+ | `pinecone-{ce,ee}-portable-<version>-win-x64.zip`（内置 Node） |
+| **Windows 便携包（推荐）** | 客户现场、Windows 单机或小团队 | Windows 10/11 x64 + PostgreSQL 15+ | `pinecone-{ce,ee}-portable-<version>[-<YYYYMMDD>]-win-x64.zip`（内置 Node 与 Caddy） |
 | Docker Compose（自建） | Linux 服务器、已有容器平台 | Docker + Docker Compose | 自行 `--build`；气隙环境用 `scripts/release-images.sh` 导出 |
 | 源码运行 | 开发与排障 | Node 22 + pnpm + PostgreSQL（Redis 可选） | 仓库源码 |
 
@@ -25,13 +28,13 @@
 
 ## 便携版部署（Windows，推荐）
 
-适用于客户现场没有 Docker、也不希望装 Node 的环境。包内自带 `node\node.exe` 与前端 standalone 产物。
+适用于客户现场没有 Docker、也不希望装 Node 的环境。包内自带 `node\node.exe`、`bin\caddy.exe` 与前端 standalone 产物，开箱即以 HTTPS 提供服务。
 
 ### 1. 环境要求
 
 - Windows 10 / 11 x64
 - PostgreSQL 15 或更高（本机或可达网络），需要一次超级用户密码用于初始化
-- 无需 Docker / Node / Redis
+- 无需 Docker / Node / Redis，也无需另外安装 Caddy（包内自带）
 
 ### 2. 首次部署
 
@@ -39,7 +42,8 @@
 :: 1) 解压后双击（每台机器一次），输入 postgres 超级用户，创建角色/库/全部表并写 .env
 setup-db.bat
 
-:: 2) 启动后端(3000) + 前端(6173)，自动打开浏览器
+:: 2) 首次运行生成本实例自签证书，再启动 后端(3000) + 前端(6174) + Caddy(6173)
+::    浏览器自动打开 https://localhost:6173
 start.bat
 ```
 
@@ -54,9 +58,12 @@ start.bat
 | `.env` | 唯一配置入口，改完重启生效 |
 | `db/schema.sql` + `db/patches/` | 全新库建表脚本 + 已部署实例的增量补丁 |
 | `uploads/` / `data/kb-collab/` | 附件 / 知识库协同数据（备份必带） |
-| `logs/backend.log` / `logs/frontend.log` | 排错入口 |
-| 3000 | API（`/api`、`/api/docs`），`BACKEND_PORT` 可改 |
-| 6173 | Web，`FRONTEND_PORT` 可改；局域网 `http://<本机IP>:6173` |
+| `certs/pinecone.crt` / `certs/pinecone.key` | 每实例首次启动生成的自签证书（仅供回环上游使用） |
+| `logs/backend.log` / `logs/frontend.log` / `logs/caddy.log` | 排错入口 |
+| 6173 | **Web + API，HTTPS**——Caddy，唯一对外端口；局域网 `https://<本机IP>:6173`（证书不含该 IP 时会有一次性警告） |
+| 6174 | 前端进程，明文 HTTP，仅回环（`FRONTEND_PORT`、`FRONTEND_BIND_HOST`） |
+| 3000 | API（`/api`、`/api/docs`），仅回环（`BACKEND_PORT`、`BACKEND_BIND_HOST`） |
+| 3002 | 知识库协作 wss，仅回环（`KB_COLLAB_PORT`） |
 
 ### 4. 升级与停止
 
@@ -126,14 +133,22 @@ out of sync (missing 37 tables) and drifted from the migration chain.
 
 ## TLS / HTTPS（生产必备）
 
+> **Windows 便携包无需本节**：包内已含 Caddy，`start.bat` 即提供 `https://localhost:6173`，
+> 证书按实例自动生成（`certs/`）。以下内容适用于 **Docker / 源码运行** 形态。
+
 ### 推荐拓扑：单域名 + 反代路径分流
 
 ```
-https://pm.example.com/         → 前端 Next.js (:6173)
-https://pm.example.com/api/     → 后端 NestJS (:3000)
-https://pm.example.com/uploads/ → 后端静态资源
-https://pm.example.com/ws       → Socket.IO
+https://pm.example.com/              → 前端 Next.js (:6173)
+https://pm.example.com/api/          → 后端 NestJS (:3000)
+https://pm.example.com/uploads/      → 后端静态资源
+https://pm.example.com/socket.io/    → Socket.IO engine 握手（必须转发 Upgrade）
+https://pm.example.com/kb-collab/    → 知识库协作 wss (:3002，需转发 Upgrade)
 ```
+
+> ⚠️ **`/ws` 不是 HTTP 路径**。Socket.IO 客户端把 `io('/ws')` 里的 `/ws` 当作
+> **namespace**，真正的 engine.io 握手永远发生在默认的 **`/socket.io/`** 上。
+> 反代只配 `/ws` 会导致实时通知与知识库协作静默失效（表现为页面正常、但永远收不到推送）。
 
 TLS 在反代（Nginx / Caddy / 云负载均衡）终结，应用层保持 HTTP：
 
@@ -303,7 +318,8 @@ Pinecone/
 | `/api/workspaces/:wsId/stories` | Stories | Story CRUD with workspace scope |
 | `/api/workspaces/:wsId/workflows` | Workflows | Status workflow engine |
 | `/api/workspaces/:wsId/time-entries` | Time Tracking | Time logging per story |
-| `/ws` | Realtime | Socket.IO WebSocket for live updates |
+| `/socket.io` | Realtime | Socket.IO engine 握手——**反代必须转发的真实路径** |
+| `/ws` | Realtime | Socket.IO namespace（应用层标识，不是 HTTP 路径，反代无需单独配置） |
 
 ## 结构一致性校验（三条链路必须收敛）
 
